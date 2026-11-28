@@ -1,3 +1,4 @@
+import PhoneDirectory from './PhoneDirectory';
 import SupplierArchive from './SupplierArchive';
 import { useState, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
@@ -347,7 +348,7 @@ export default function Contractors({ initialId, onRecordClose }: { initialId?: 
     <>
       <PageHeader
         pageTitle="Виконавці"
-        pageSubtitle={`${contractors.length} підрядників`}
+        pageSubtitle="Довідник і історія замовлень"
         actions={
           <button
             onClick={() => setShowNewModal(true)}
@@ -357,7 +358,11 @@ export default function Contractors({ initialId, onRecordClose }: { initialId?: 
           </button>
         }
       >
-        <SupplierArchive />
+        <PhoneDirectory openWorker={id=>{
+          const worker=contractors.find(c=>c.id===id);
+          if(worker)setSelected(worker);else showToast('Профіль ще завантажується.','info');
+        }}/>
+        <details><summary className="ws-button">Керування зареєстрованими виконавцями</summary>
         <div className="md:hidden space-y-3" data-mobile-contractors>
           {loading ? (
             <div className="rounded-2xl border border-white/5 bg-[#141720] py-10 text-center">
@@ -567,6 +572,7 @@ export default function Contractors({ initialId, onRecordClose }: { initialId?: 
             </table>
           </div>
         </div>
+        </details>
       </PageHeader>
 
       {selected && (
