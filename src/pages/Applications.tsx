@@ -148,6 +148,8 @@ type ApplicationDashboardFilter =
   | 'today'
   | 'tomorrow';
 
+const BULK_DELETE_LIMIT = 200;
+
 type ApplicationsProps = {
   dashboardFilter?: ApplicationDashboardFilter;
   onOpenApplication?: (id: string) => void;
@@ -170,6 +172,36 @@ export default function Applications({
   const [loading, setLoading] =
     useState(true);
 
+  const [isOwner, setIsOwner] = useState(false);
+  useEffect(() => {
+    let request = 0;
+    let userId: string | undefined;
+    async function checkRole() {
+      const version = ++request;
+      if (!userId) return;
+      const { data, error } = await supabase.from('admin_users')
+        .select('role,is_active').eq('user_id', userId).maybeSingle();
+      if (version === request) setIsOwner(!error && data?.role === 'owner' && data.is_active === true);
+    }
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.user.id === userId) return;
+      userId = session?.user.id;
+      setIsOwner(false);
+      setSelectedIds(new Set());
+      // Run after the auth callback releases its session lock.
+      queueMicrotask(() => { void checkRole(); });
+    });
+    const refreshRole = () => {
+      if (document.visibilityState === 'visible') void checkRole();
+    };
+    document.addEventListener('visibilitychange', refreshRole);
+    return () => {
+      userId = undefined;
+      request++;
+      subscription.unsubscribe();
+      document.removeEventListener('visibilitychange', refreshRole);
+    };
+  }, []);
   const [deletingSelected, setDeletingSelected] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
 
@@ -448,86 +480,61 @@ export default function Applications({
     [filtered],
   );
 
-  const allFilteredSelected =
-    filteredIds.length > 0 &&
-    filteredIds.every((id) => selectedIds.has(id));
+  // Selection always belongs to the current filter and live list.
+  useEffect(() => {
+    const visible = new Set(isOwner ? filteredIds : []);
+    setSelectedIds(current => {
+      const next = new Set([...current].filter(id => visible.has(id)));
+      return next.size === current.size ? current : next;
+    });
+  }, [isOwner, filteredIds]);
 
-  const toggleSelected = (applicationId: string) => {
-    setSelectedIds((current) => {
+  const selectedVisible = filteredIds.filter(id => selectedIds.has(id));
+  const selectedCount = selectedVisible.length;
+  const selectableIds = filteredIds.slice(0, BULK_DELETE_LIMIT);
+  const allFilteredSelected = selectableIds.length > 0 && selectableIds.every(id => selectedIds.has(id));
+  const selectAllLabel = allFilteredSelected ? 'Зняти вибір' :
+    filteredIds.length > BULK_DELETE_LIMIT ? `Вибрати перші ${BULK_DELETE_LIMIT}` : 'Вибрати всі';
+
+  const toggleSelected = (id: string) => {
+    if (!isOwner || deletingSelected) return;
+    setSelectedIds(current => {
       const next = new Set(current);
-      if (next.has(applicationId)) {
-        next.delete(applicationId);
-      } else {
-        next.add(applicationId);
-      }
+      if (next.has(id)) next.delete(id);
+      else if (next.size < BULK_DELETE_LIMIT) next.add(id);
       return next;
     });
   };
-
   const toggleSelectAllFiltered = () => {
-    setSelectedIds((current) => {
-      const next = new Set(current);
-
-      if (allFilteredSelected) {
-        filteredIds.forEach((id) => next.delete(id));
-      } else {
-        filteredIds.forEach((id) => next.add(id));
-      }
-
-      return next;
-    });
+    if (isOwner && !deletingSelected) setSelectedIds(new Set(allFilteredSelected ? [] : selectableIds));
   };
 
   const handleDeleteSelectedApplications = async () => {
-    const ids = [...selectedIds];
-
-    if (ids.length === 0 || deletingSelected) return;
-
+    if (!isOwner || deletingSelected || !selectedCount || selectedCount > BULK_DELETE_LIMIT) return;
+    const ids = selectedVisible;
     const confirmed = window.confirm(
       `Видалити вибрані заявки (${ids.length})?\n\n` +
-        'Вони одразу зникнуть з RVP Control. Також буде виконано очищення ' +
-        'збережених карток у Telegram-боті та повʼязаних повідомлень актів у групі.'
+        'Буде видалено заявки, пов’язані записи про роботи, акти та їхні файли. ' +
+        'Також буде очищено картки заявок у Telegram і повідомлення про акти у групі.'
     );
-
     if (!confirmed) return;
-
-    const previousApplications = applications;
-
-    // Optimistic UI: selected applications disappear immediately.
-    setApplications((current) =>
-      current.filter((app) => !selectedIds.has(app.id))
-    );
-    setSelectedIds(new Set());
-
-    if (selected && ids.includes(selected.id)) {
-      setSelected(null);
-    }
-
     setDeletingSelected(true);
-
     try {
       const result = await deleteSelectedApplications(ids);
-
-      if (result.failed === 0) {
-        showToast(`Видалено ${result.deleted} заявок`, 'success');
+      const failed = new Set(result.failedIds);
+      const deleted = new Set(ids.filter(id => !failed.has(id)));
+      setApplications(current => current.filter(app => !deleted.has(app.id)));
+      setSelectedIds(failed);
+      if (selected && deleted.has(selected.id)) setSelected(null);
+      if (result.failed) {
+        showToast(`Видалено ${result.deleted} з ${result.total}. Не вдалося: ${result.failed}`, 'error');
       } else {
-        showToast(
-          `Видалено ${result.deleted} з ${result.total}. Не вдалося: ${result.failed}`,
-          'error'
-        );
-
-        // Reload only when the backend reported partial failure.
-        await loadApplications();
+        showToast(`Видалено ${result.deleted} заявок`, 'success');
       }
     } catch (error) {
-      // Restore immediately if the server request itself failed.
-      setApplications(previousApplications);
-      showToast(
-        error instanceof Error ? error.message : 'Не вдалося видалити вибрані заявки',
-        'error'
-      );
-      await loadApplications().catch(() => undefined);
+      showToast(error instanceof Error ? error.message : 'Не вдалося видалити вибрані заявки', 'error');
     } finally {
+      await loadApplications();
       setDeletingSelected(false);
     }
   };
@@ -539,35 +546,17 @@ export default function Applications({
         pageSubtitle={`${filtered.length} з ${applications.length} заявок`}
         actions={
           <div className="flex items-center gap-2">
-            <button
+            {isOwner && <button
               type="button"
               onClick={toggleSelectAllFiltered}
-              disabled={filtered.length === 0 || deletingSelected}
-              className="flex items-center gap-2 rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2 text-sm font-medium text-slate-300 transition hover:bg-white/[0.08] disabled:cursor-not-allowed disabled:opacity-40"
-              title="Вибрати всі заявки, які зараз показані"
+              disabled={!filteredIds.length || deletingSelected}
+              className="flex items-center gap-2 rounded-lg border border-white/10 px-3 py-2 text-sm text-slate-300 disabled:opacity-40"
+              aria-label={selectAllLabel}
+              title={selectAllLabel}
             >
               <CheckCircle2 size={16} />
-              <span className="hidden sm:inline">
-                {allFilteredSelected ? 'Зняти вибір' : 'Вибрати всі'}
-              </span>
-            </button>
-
-            {selectedIds.size > 0 && (
-              <button
-                type="button"
-                onClick={handleDeleteSelectedApplications}
-                disabled={deletingSelected}
-                className="flex items-center gap-2 rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-sm font-medium text-red-300 transition hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-40"
-                title="Видалити вибрані заявки з RVP Control і Telegram"
-              >
-                {deletingSelected ? (
-                  <Loader2 size={16} className="animate-spin" />
-                ) : (
-                  <Trash2 size={16} />
-                )}
-                <span>Видалити ({selectedIds.size})</span>
-              </button>
-            )}
+              <span className="hidden sm:inline">{selectAllLabel}</span>
+            </button>}
 
             <button
               onClick={() => setShowNewModal(true)}
@@ -808,7 +797,7 @@ export default function Applications({
                   tabIndex={0}
                   onClick={() => onOpenApplication ? onOpenApplication(app.id) : setSelected(app)}
                   onKeyDown={(event) => {
-                    if (event.key === 'Enter' || event.key === ' ') {
+                    if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
                       event.preventDefault();
                       onOpenApplication ? onOpenApplication(app.id) : setSelected(app);
                     }
@@ -821,8 +810,10 @@ export default function Applications({
                         : 'border-white/5'
                   }`}
                 >
-                  <button
+                  {isOwner && <button
                     type="button"
+                    disabled={deletingSelected || (!selectedIds.has(app.id) && selectedCount >= BULK_DELETE_LIMIT)}
+                    aria-pressed={selectedIds.has(app.id)}
                     aria-label={selectedIds.has(app.id) ? 'Зняти вибір' : 'Вибрати заявку'}
                     onClick={(event) => {
                       event.stopPropagation();
@@ -839,12 +830,12 @@ export default function Applications({
                     ) : (
                       <span className="h-4 w-4 rounded border border-current" />
                     )}
-                  </button>
+                  </button>}
                   <span
                     className={`absolute inset-y-0 left-0 w-1 ${MOBILE_STATUS_ACCENT[app.status]}`}
                   />
 
-                  <div className="mb-3 flex items-start justify-between gap-3 pr-10">
+                  <div className={`mb-3 flex items-start justify-between gap-3 ${isOwner ? 'pr-10' : ''}`}>
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span className="font-mono text-lg font-bold tracking-tight text-blue-400">
@@ -955,20 +946,21 @@ export default function Applications({
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-white/5 bg-white/[0.02]">
-                  <th className="w-12 px-4 py-3">
+                  {isOwner && <th className="w-12 px-4 py-3">
                     <button
                       type="button"
                       onClick={toggleSelectAllFiltered}
+                      disabled={!filteredIds.length || deletingSelected}
                       className={`flex h-5 w-5 items-center justify-center rounded border ${
                         allFilteredSelected
                           ? 'border-red-500/50 bg-red-500/15 text-red-300'
                           : 'border-white/15 text-slate-500'
                       }`}
-                      aria-label={allFilteredSelected ? 'Зняти вибір' : 'Вибрати всі'}
+                      aria-label={selectAllLabel}
                     >
                       {allFilteredSelected && <CheckCircle2 size={14} />}
                     </button>
-                  </th>
+                  </th>}
                   {[
                     '№ заявки',
                     'Дата',
@@ -994,7 +986,7 @@ export default function Applications({
                 {loading ? (
                   <tr>
                     <td
-                      colSpan={10}
+                      colSpan={isOwner ? 10 : 9}
                       className="text-center py-12"
                     >
                       <div className="flex items-center justify-center gap-2 text-slate-500">
@@ -1012,7 +1004,7 @@ export default function Applications({
                 ) : error ? (
                   <tr>
                     <td
-                      colSpan={10}
+                      colSpan={isOwner ? 10 : 9}
                       className="text-center py-12"
                     >
                       <div className="flex flex-col items-center gap-3 text-slate-500">
@@ -1043,7 +1035,7 @@ export default function Applications({
                   0 ? (
                   <tr>
                     <td
-                      colSpan={10}
+                      colSpan={isOwner ? 10 : 9}
                       className="text-center py-12 text-slate-500"
                     >
                       Заявки не знайдено
@@ -1069,9 +1061,11 @@ export default function Applications({
                           onOpenApplication ? onOpenApplication(app.id) : setSelected(app)
                         }
                       >
-                        <td className="px-4 py-3">
+                        {isOwner && <td className="px-4 py-3">
                           <button
                             type="button"
+                            disabled={deletingSelected || (!selectedIds.has(app.id) && selectedCount >= BULK_DELETE_LIMIT)}
+                            aria-pressed={selectedIds.has(app.id)}
                             onClick={(event) => {
                               event.stopPropagation();
                               toggleSelected(app.id);
@@ -1085,7 +1079,7 @@ export default function Applications({
                           >
                             {selectedIds.has(app.id) && <CheckCircle2 size={14} />}
                           </button>
-                        </td>
+                        </td>}
 
                         <td className="px-4 py-3">
                           <span className="font-mono text-xs text-blue-400">
@@ -1156,7 +1150,22 @@ export default function Applications({
             </table>
           </div>
         </div>
+        {isOwner && selectedCount > 0 && <div className="h-20" aria-hidden="true" />}
       </PageHeader>
+
+      {isOwner && selectedCount > 0 && createPortal(
+        <div role="group" aria-label="Масові дії із заявками"
+          className="fixed inset-x-3 bottom-[calc(74px+env(safe-area-inset-bottom))] z-50 mx-auto flex max-w-md flex-wrap items-center gap-2 rounded-2xl border border-slate-600 bg-[#102336] p-2.5 text-slate-100 shadow-xl lg:bottom-5">
+          <strong className="mr-auto pl-1 text-sm" role="status">Вибрано {selectedCount}</strong>
+          <button type="button" disabled={deletingSelected} onClick={() => setSelectedIds(new Set())}
+            className="min-h-11 rounded-lg px-2 text-sm text-slate-300 disabled:opacity-50">Зняти вибір</button>
+          <button type="button" disabled={deletingSelected} onClick={handleDeleteSelectedApplications}
+            className="flex min-h-11 items-center gap-1.5 rounded-lg bg-red-800 px-3 text-sm font-semibold text-white disabled:opacity-50">
+            {deletingSelected ? <Loader2 size={16} className="animate-spin" /> : <Trash2 size={16} />}
+            Видалити
+          </button>
+        </div>, document.body
+      )}
 
       {selected && <ApplicationActionDrawer application={selected} onClose={() => setSelected(null)} onChanged={loadApplications} />}
 
