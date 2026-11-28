@@ -5,6 +5,7 @@ import {
 } from 'recharts';
 import { Loader2, AlertCircle, RefreshCw, BarChart3 } from 'lucide-react';
 import PageHeader from '@/components/PageHeader';
+import ContractorWorkHistory from './ContractorWorkHistory';
 import { useApp } from '@/context/AppContext';
 import { fetchStatistics, type StatusDistribution, type DailyPoint, type MonthlyPayout, type ContractorRanking, type RegionStat } from '@/lib/statisticsApi';
 import { formatCurrency } from '@/utils/helpers';
@@ -39,7 +40,7 @@ function EmptyChart({ label }: { label: string }) {
   );
 }
 
-export default function Statistics() {
+function NativeStatistics() {
   const { showToast } = useApp();
   const [statusDist, setStatusDist] = useState<StatusDistribution[]>([]);
   const [daily, setDaily] = useState<DailyPoint[]>([]);
@@ -72,19 +73,19 @@ export default function Statistics() {
 
   if (loading) {
     return (
-      <PageHeader pageTitle="Статистика" pageSubtitle="Аналітика за поточний період">
+      <>
         <div className="flex items-center justify-center py-20">
           <div className="flex items-center gap-2 text-slate-500">
             <Loader2 size={18} className="animate-spin" /><span className="text-sm">Завантаження статистики…</span>
           </div>
         </div>
-      </PageHeader>
+      </>
     );
   }
 
   if (error) {
     return (
-      <PageHeader pageTitle="Статистика" pageSubtitle="Аналітика за поточний період">
+      <>
         <div className="flex flex-col items-center gap-3 py-20">
           <AlertCircle size={24} className="text-red-400" />
           <span className="text-sm text-red-400">{error}</span>
@@ -92,7 +93,7 @@ export default function Statistics() {
             <RefreshCw size={14} /> Спробувати знову
           </button>
         </div>
-      </PageHeader>
+      </>
     );
   }
 
@@ -100,17 +101,17 @@ export default function Statistics() {
 
   if (!hasData) {
     return (
-      <PageHeader pageTitle="Статистика" pageSubtitle="Аналітика за поточний період">
+      <>
         <div className="flex flex-col items-center justify-center py-20 text-slate-500">
           <BarChart3 size={32} className="text-slate-700 mb-3" />
           <p className="text-sm">Недостатньо даних для побудови графіків</p>
         </div>
-      </PageHeader>
+      </>
     );
   }
 
   return (
-    <PageHeader pageTitle="Статистика" pageSubtitle="Аналітика за поточний період">
+    <>
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <ChartCard title="Заявки по днях">
           {daily.length === 0 ? <EmptyChart label="Немає даних" /> : (
@@ -198,6 +199,25 @@ export default function Statistics() {
           </div>
         </div>
       )}
+    </>
+  );
+}
+
+export default function Statistics() {
+  const [source, setSource] = useState<'crm' | 'rpv'>('crm');
+  return (
+    <PageHeader pageTitle="Статистика" pageSubtitle="Історія підрядників та показники заявок">
+      <nav aria-label="Розділи статистики" className="mb-5 flex flex-wrap gap-2">
+        {([['crm', 'Підрядники KeyCRM'], ['rpv', 'Заявки РПВ Контроль']] as const).map(([value, label]) => (
+          <button key={value} type="button" aria-pressed={source === value} onClick={() => setSource(value)}
+            className={`min-h-11 rounded-xl border px-4 text-sm font-semibold ${source === value
+              ? 'border-sky-400/60 bg-sky-400/15 text-sky-200'
+              : 'border-slate-600 bg-slate-900 text-slate-300'}`}>
+            {label}
+          </button>
+        ))}
+      </nav>
+      {source === 'crm' ? <ContractorWorkHistory /> : <NativeStatistics />}
     </PageHeader>
   );
 }
