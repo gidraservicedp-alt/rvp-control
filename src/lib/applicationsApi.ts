@@ -125,9 +125,10 @@ function mapRowToApplication(row: ApplicationRow): Application {
 export async function fetchApplications(siteId?: string): Promise<Application[]> {
   const rows: ApplicationRow[] = [];
   for (let offset = 0; ; offset += 500) {
-    let query = supabase.from('applications').select(APPLICATION_SELECT)
+    const fields = siteId ? APPLICATION_SELECT : APPLICATION_SELECT + ',rpv_order_archives()';
+    let query = supabase.from('applications').select(fields)
       .order('created_at', { ascending: false }).order('id').range(offset, offset + 499);
-    if (siteId) query = query.eq('customer_site_id', siteId);
+    query = siteId ? query.eq('customer_site_id', siteId) : query.is('rpv_order_archives', null);
     const { data, error } = await query;
     if (error) throw new Error(`Не вдалося завантажити заявки: ${error.message}`);
     rows.push(...(data ?? []) as unknown as ApplicationRow[]);
@@ -292,51 +293,59 @@ export async function assignApplicationContractor(
 
 
 export type DeleteSelectedApplicationsResult = {
-  total: number;
-  deleted: number;
-  failed: number;
+  deletedIds: string[];
+  archivedIds: string[];
   failedIds: string[];
+  reasons: Map<string, string>;
 };
 
 export async function deleteSelectedApplications(
   applicationIds: string[],
 ): Promise<DeleteSelectedApplicationsResult> {
-  const ids = [...new Set(
-    applicationIds
-      .map((id) => String(id || '').trim())
-      .filter(Boolean),
-  )];
-
-  if (ids.length === 0) {
-    return {
-      total: 0,
-      deleted: 0,
-      failed: 0,
-      failedIds: [],
-    };
-  }
+  const ids = [...new Set(applicationIds.map(id => id.trim()).filter(Boolean))];
+  if (!ids.length) return { deletedIds: [], archivedIds: [], failedIds: [], reasons: new Map() };
 
   const { data, error } = await supabase.functions.invoke('smart-api', {
     body: {
       action: 'delete_applications_bulk_from_web',
       application_ids: ids,
+      archive_protected: true,
     },
   });
 
   if (error) {
-    throw new Error(`Не вдалося видалити заявки: ${error.message}`);
+    if (error.context instanceof Response) {
+      if (error.context.status === 403) throw new Error('Видалення доступне лише активному власнику.');
+      if (error.context.status === 401) throw new Error('Потрібно повторно увійти до системи.');
+      const body = await error.context.json().catch(() => null);
+      if (typeof body?.error === 'string') throw new Error(body.error);
+    }
+    throw new Error(`Не вдалося підтвердити операцію: ${error.message}`);
   }
+  if (data?.ok !== true) throw new Error(data?.error || 'Сервер не підтвердив операцію.');
 
-  if (!data?.ok) {
-    throw new Error(data?.error || 'Не вдалося видалити вибрані заявки.');
+  const invalid = 'Сервер повернув неповний результат. Перевірте оновлений список.';
+  // Require an explicit, disjoint outcome for every requested application.
+  const remaining = new Set(ids);
+  function readIds(list: unknown, count: unknown): string[] {
+    if (!Array.isArray(list) || count !== list.length) throw new Error(invalid);
+    return list.map(id => {
+      if (typeof id !== 'string' || !remaining.delete(id)) throw new Error(invalid);
+      return id;
+    });
   }
+  const deletedIds = readIds(data.deleted_ids, data.deleted);
+  const archivedIds = readIds(data.archived_ids, data.archived);
+  const failedIds = readIds(data.failed_ids, data.failed);
+  if (remaining.size || ids.length !== data.total) throw new Error(invalid);
 
-  return {
-    total: Number(data.total ?? ids.length),
-    deleted: Number(data.deleted ?? 0),
-    failed: Number(data.failed ?? 0),
-    failedIds: Array.isArray(data.failed_ids) ? data.failed_ids : [],
-  };
+  const reasons = new Map<string, string>();
+  for (const failure of Array.isArray(data.failures) ? data.failures : []) {
+    if (failedIds.includes(failure?.id) && typeof failure.error === 'string') {
+      reasons.set(failure.id, failure.error);
+    }
+  }
+  return { deletedIds, archivedIds, failedIds, reasons };
 }
 
 
