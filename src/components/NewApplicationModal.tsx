@@ -4,8 +4,11 @@ import { X, Loader2, Clipboard, Sparkles, Search } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { insertApplication } from '@/lib/applicationsApi';
 import { fetchActiveContractors, type ContractorListItem } from '@/lib/contractorsApi';
+import { supabase } from '@/lib/supabase';
 import type { Site } from '@/portal/api';
 import ExistingSitePicker from './ExistingSitePicker';
+
+type SupplierHit = {card_id:string; title:string; phone:string; reason:string};
 
 interface Props {
   onClose: () => void;
@@ -88,6 +91,30 @@ export default function NewApplicationModal({ onClose, onCreated }: Props) {
   const [orderCardText, setOrderCardText] = useState('');
   const [showOrderCard, setShowOrderCard] = useState(false);
   const [contractorSearch, setContractorSearch] = useState('');
+  const [hits,setHits] = useState<SupplierHit[]>([]);
+  const [searchStatus,setSearchStatus] = useState('');
+  const [archiveChoice,setArchiveChoice] = useState<SupplierHit|null>(null);
+  useEffect(()=>{
+    let current=true;
+    setHits([]);setSearchStatus('');
+    const term=contractorSearch.trim();
+    const numeric=/^[+0-9() .-]+$/.test(term);
+    if (archiveChoice || term.length<3 || (numeric && term.replace(/\D/g,'').length<4)) return;
+    setSearchStatus('Шукаємо…');
+    const timer=window.setTimeout(async ()=>{
+      try {
+        const {data,error}=await supabase.rpc('rpv_find_office_suppliers',{term});
+        if (!current) return;
+        if (error) throw error;
+        const found=(data||[]) as SupplierHit[];
+        if (found[0]?.reason==='limit') {setSearchStatus('Денний ліміт пошуку в архіві вичерпано.');return;}
+        setHits(found);
+        setSearchStatus(found.length ? '' : 'В архіві збігів немає.');
+      } catch {if(current)setSearchStatus('Не вдалося завантажити архів.');}
+    },650);
+    return ()=>{current=false;window.clearTimeout(timer);};
+  },[contractorSearch,archiveChoice]);
+
 
   useEffect(() => {
     fetchActiveContractors().then(setContractors).catch(() => setContractors([]));
@@ -133,7 +160,7 @@ export default function NewApplicationModal({ onClose, onCreated }: Props) {
       const username = (c.username ?? '').toLowerCase();
       const phoneDigits = (c.phone ?? '').replace(/\D/g, '');
       const phoneMatch = digits.length > 0 && phoneDigits.includes(digits);
-      return name.includes(q) || username.includes(q) || phoneMatch;
+      return (c.regionName||'').toLowerCase().includes(q) || name.includes(q) || username.includes(q) || phoneMatch;
     });
   }, [contractors, contractorSearch]);
 
@@ -238,12 +265,19 @@ export default function NewApplicationModal({ onClose, onCreated }: Props) {
                 <Search size={14} className="absolute left-3 top-3 text-slate-500" />
                 <input
                   value={contractorSearch}
-                  onChange={e => setContractorSearch(e.target.value)}
-                  placeholder="Пошук: ім'я, телефон, username..."
+                  maxLength={64}
+                  onChange={e => {setContractorSearch(e.target.value);setArchiveChoice(null);setHits([]);set('contractorId','');}}
+                  placeholder="Ім’я, прізвисько, район або 4 цифри номера"
                   className={`${inputCls} pl-9 mb-2`}
                 />
-                <select aria-label="Підрядник" value={form.contractorId} onChange={e => set('contractorId', e.target.value)} className={inputCls}>
+                {searchStatus && <p role="status">{searchStatus}</p>}
+                {hits.map(hit=><button type="button" key={hit.card_id} className="block w-full p-2 text-left" onClick={()=>{
+                  setArchiveChoice(hit);set('contractorId',hit.card_id);setHits([]);
+                }}>{hit.title} · {hit.phone}<small className="block">{hit.reason}</small></button>)}
+                {archiveChoice && <p>Обрано з KeyCRM · {archiveChoice.title} · <a href={'tel:'+archiveChoice.phone}>Зв’язатися телефоном</a></p>}
+                <select aria-label="Підрядник" value={form.contractorId} onChange={e => {setArchiveChoice(null);set('contractorId', e.target.value);}} className={inputCls}>
                   <option value="">Оберіть підрядника</option>
+                  {archiveChoice && <option value={archiveChoice.card_id}>{archiveChoice.title} · KeyCRM</option>}
                   {filteredContractors.map(c => (
                     <option key={c.id} value={c.id}>{c.name} — {c.phone ?? '—'} — {c.regionName ?? '—'}</option>
                   ))}
