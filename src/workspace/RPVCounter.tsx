@@ -5,6 +5,10 @@ import { Pager } from '@/portal/Portal';
 import { volumeCsv, type VolumeFilters, type VolumeReport } from './volume';
 import './volume.css';
 
+type PeriodReport = VolumeReport & {
+  archive_rpv?: {orders:number};
+  period_services?: {service:string; unit:string; quantity:number; evidence:string; date_basis:string}[];
+};
 export default function RPVCounter({ compact=false, fixedSite }: { compact?: boolean; fixedSite?: string }) {
   const titleId=useId();
   const initial=new URLSearchParams(location.search);
@@ -18,7 +22,7 @@ export default function RPVCounter({ compact=false, fixedSite }: { compact?: boo
   const [site,setSite]=useState(()=>fixedSite || (!compact ? initial.get('site')||'' : ''));
   const [group,setGroup]=useState<VolumeFilters['group']>('network');
   const [page,setPage]=useState(0),[revision,setRevision]=useState(0);
-  const [data,setData]=useState<VolumeReport|null>(null),[loading,setLoading]=useState(true);
+  const [data,setData]=useState<PeriodReport|null>(null),[loading,setLoading]=useState(true);
   const [error,setError]=useState(''),[exportError,setExportError]=useState(''),[exporting,setExporting]=useState(false);
   const serial=useRef(0);
   const month=chosenMonth||clock;
@@ -32,7 +36,7 @@ export default function RPVCounter({ compact=false, fixedSite }: { compact?: boo
   useEffect(()=>{
     const request=++serial.current;
     setLoading(true);setError('');setExportError('');
-    portal<VolumeReport>('office.volume',{month,network,region,site:fixedSite||site,group,page})
+    portal<PeriodReport>('office.volume',{month,network,region,site:fixedSite||site,group,page})
       .then(result=>{if(request===serial.current)setData(result);})
       .catch(e=>{if(request===serial.current){setError(e.message);setData(null);}})
       .finally(()=>{if(request===serial.current)setLoading(false);});
@@ -69,7 +73,11 @@ export default function RPVCounter({ compact=false, fixedSite }: { compact?: boo
       <div><span>Опубліковані акти</span><strong>{loading||!data?'—':data.act_count}</strong></div>
       <div><span>АЗК з актами</span><strong>{loading||!data?'—':data.site_count}</strong></div>
     </div>
-    <p className="ws-rpv-note">За датою робіт із підтверджених опублікованих актів. {loading?'Оновлюємо…':data?`${data.period_start} — ${data.period_end}`:''}</p>
+    <p className="ws-rpv-note">За даними актів і підтвердженого архіву KeyCRM. {loading?'Оновлюємо…':data?`${data.period_start} — ${data.period_end}`:''}</p>
+    {!loading && data?.archive_rpv && <p>Архівні заявки РПВ за період · {data.archive_rpv.orders}</p>}
+    {!loading && !!data?.period_services?.length && <section><h3>Послуги об’єкта за період</h3>
+      {data.period_services.map(row=><p key={JSON.stringify([row.service,row.unit,row.evidence,row.date_basis])}>{row.service} · {fmt(row.quantity)} {row.unit} · {row.evidence} · {row.date_basis}</p>)}
+    </section>}
     {compact ? <a className="ws-rpv-report-link" href={`?${reportLink}`}>Звіт за цими фільтрами <ArrowRight size={16}/></a> : <>
       <div className="ws-rpv-report-tools">
         <label>Групування<select aria-label="Групування звіту РПВ" value={group} disabled={exporting} onChange={e=>{setGroup(e.target.value as VolumeFilters['group']);setPage(0);}}><option value="network">За мережею</option><option value="region">За регіоном</option><option value="site">За АЗК</option></select></label>
