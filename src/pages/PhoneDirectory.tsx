@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
+import './phone-directory.css';
+import { Phone, ChevronRight, Search, UserRound } from 'lucide-react';
 import { portal } from '@/portal/api';
 
-type Contact = {card:string|null; worker:string|null; phone:string|null; title:string; note:string|null; jobs:number};
+type Contact = {card:string|null; worker:string|null; phone:string|null; title:string; tags:string[]; cost:number|null; jobs:number};
 type Job = {order_no:string; day:string; site:string; status:string; assigned:boolean};
 
 export default function PhoneDirectory({openWorker}:{openWorker:(id:string)=>void}) {
@@ -29,23 +31,27 @@ export default function PhoneDirectory({openWorker}:{openWorker:(id:string)=>voi
     return ()=>{valid=false;};
   },[contact,jobPage,page,query]);
   const back=()=>{setContact(null);setJobPage(0);};
-  return <section className="ws-passport-apps">
+  return <section className="phone-directory">
     {contact ? <><button className="ws-button" onClick={back}>До всіх підрядників</button>
-      <h2>{contact.title || 'Картка KeyCRM'}</h2><p>{contact.phone||'Телефон не вказано'}</p>
-      <p>{contact.note}</p><h3>Історія замовлень</h3>
+      <header className="pd-profile"><div className="pd-avatar"><UserRound/></div><div><h2>{contact.title}</h2>
+      {contact.phone ? <a className="pd-tel" href={'tel:'+contact.phone}><Phone size={15}/>{contact.phone}</a> : <small>Телефон не вказано</small>}</div>
+      <div className="pd-tags">{contact.tags.map(tag=><span key={tag}>{tag}</span>)}</div>
+      <dl className="pd-stats"><div><dt>Призначені замовлення</dt><dd>{contact.jobs}</dd></div><div><dt>Закупівля за позиціями CRM</dt>
+      <dd>{contact.cost==null?'Немає даних':new Intl.NumberFormat('uk-UA',{style:'currency',currency:'UAH'}).format(contact.cost)}</dd></div></dl></header>
+      <h3>Історія замовлень</h3>
       {contact.worker && <button className="ws-button" onClick={()=>openWorker(contact.worker!)}>Профіль у РПВ Контроль</button>}
       {jobs.map(j=><article className="ws-history-card" key={j.order_no}><strong>CRM-{j.order_no} · {j.site}</strong>
         <p>{j.day} · {j.status} · {j.assigned?'Виконавець у позиції замовлення':'Номер згадано в коментарі'}</p></article>)}
       {!busy && !error && !jobs.length && <p>Пов’язаних замовлень немає.</p>}
     </> : <><h2>Усі підрядники{!busy && !error && ' · '+total}</h2>
-      <form onSubmit={e=>{e.preventDefault();setPage(0);setQuery(term.trim());}}>
-        <input aria-label="Пошук у довіднику" placeholder="Телефон, ім’я або район" value={term} maxLength={80} onChange={e=>setTerm(e.target.value)}/>
+      <form className="pd-search" onSubmit={e=>{e.preventDefault();setPage(0);setQuery(term.trim());}}>
+        <Search size={17}/><input aria-label="Пошук у довіднику" placeholder="Телефон, ім’я або район" value={term} maxLength={80} onChange={e=>setTerm(e.target.value)}/>
         <button className="ws-button">Знайти</button>{query && <button type="button" className="ws-button" onClick={()=>{setTerm('');setQuery('');setPage(0);}}>Скинути</button>}
       </form>
-      {rows.map(c=><button type="button" key={c.card||c.worker} className="ws-history-card block w-full text-left" onClick={()=>{
+      <div className="pd-list">{rows.map(c=><button type="button" key={c.card||c.worker} className="pd-row" onClick={()=>{
         if(c.card){setContact(c);setJobPage(0);}else if(c.worker)openWorker(c.worker);
-      }}><strong>{c.title || 'Картка KeyCRM'}</strong><p>{c.phone || 'Без номера · потребує уточнення'} · {c.card?'KeyCRM':'РПВ Контроль'}</p>
-      {c.note && <p>{c.note}</p>}{c.card && <small>Замовлень із підтвердженим призначенням · {c.jobs}</small>}</button>)}
+      }}><span className="pd-avatar"><UserRound size={18}/></span><span className="pd-person"><strong>{c.title}</strong>
+      <small>{c.phone || 'Телефон не вказано'}</small>{!!c.tags.length && <span className="pd-tags">{c.tags.slice(0,2).map(tag=><span key={tag}>{tag}</span>)}{c.tags.length>2 && <span>+{c.tags.length-2}</span>}</span>}</span><ChevronRight size={17}/></button>)}</div>
       {!busy && !error && !rows.length && <p>Збігів немає.</p>}
     </>}
     {busy && <p role="status">Завантажуємо…</p>}{error && <p role="alert">{error}</p>}
