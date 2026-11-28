@@ -2,6 +2,7 @@ import { formatWorkVolume } from '@/workspace/workVolume';
 import {
   useState,
   useMemo,
+  useRef,
   useEffect,
   useCallback,
   type ReactNode,
@@ -43,6 +44,7 @@ import {
   fetchWorkHistory,
   assignApplicationContractor,
   deleteSelectedApplications,
+  type DeleteSelectedApplicationsResult,
   updateApplicationStatus,
   type LinkedAct,
   type WorkHistoryEntry,
@@ -202,6 +204,11 @@ export default function Applications({
       document.removeEventListener('visibilitychange', refreshRole);
     };
   }, []);
+  const listVersion = useRef(0);
+  const hasLoaded = useRef(false);
+  const deleteInFlight = useRef(false);
+  const [deleteNotice, setDeleteNotice] = useState('');
+  const [deleteReasons, setDeleteReasons] = useState(new Map<string, string>());
   const [deletingSelected, setDeletingSelected] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
 
@@ -243,42 +250,36 @@ export default function Applications({
     setShowNewModal,
   ] = useState(false);
 
-  const loadApplications =
-    useCallback(async () => {
-      setLoading(true);
+  const readList = useCallback(async () => {
+    const version = ++listVersion.current;
+    try {
+      const [appData, contractorData] = await Promise.all([
+        fetchApplications(),
+        fetchContractors().catch(() => [] as ContractorListItem[]),
+      ]);
+      if (version !== listVersion.current) return;
+      hasLoaded.current = true;
+      setApplications(appData);
+      setContractors(contractorData);
       setError(null);
+      return appData;
+    } catch (err) {
+      if (version !== listVersion.current) return;
+      const message = err instanceof Error ? err.message : 'Помилка завантаження заявок';
+      if (!hasLoaded.current) setError(message);
+      showToast(message, 'error');
+    } finally {
+      if (version === listVersion.current) setLoading(false);
+    }
+  }, [showToast]);
 
-      try {
-        const [
-          appData,
-          contractorData,
-        ] = await Promise.all([
-          fetchApplications(),
-          fetchContractors().catch(
-            () =>
-              [] as ContractorListItem[]
-          ),
-        ]);
-
-        setApplications(appData);
-        setContractors(
-          contractorData
-        );
-      } catch (err) {
-        const msg =
-          err instanceof Error
-            ? err.message
-            : 'Помилка завантаження заявок';
-
-        setError(msg);
-        showToast(msg, 'error');
-      } finally {
-        setLoading(false);
-      }
-    }, [showToast]);
+  const loadApplications = useCallback(async () => {
+    if (!deleteInFlight.current) await readList();
+  }, [readList]);
 
   useEffect(() => {
-    loadApplications();
+    void loadApplications();
+    return () => { listVersion.current++; };
   }, [loadApplications]);
 
   // Live sync: new/updated/deleted applications appear without reloading the app.
@@ -510,31 +511,58 @@ export default function Applications({
   };
 
   const handleDeleteSelectedApplications = async () => {
-    if (!isOwner || deletingSelected || !selectedCount || selectedCount > BULK_DELETE_LIMIT) return;
+    if (!isOwner || deleteInFlight.current || !selectedCount || selectedCount > BULK_DELETE_LIMIT) return;
     const ids = selectedVisible;
     const confirmed = window.confirm(
-      `Видалити вибрані заявки (${ids.length})?\n\n` +
-        'Буде видалено заявки, пов’язані записи про роботи, акти та їхні файли. ' +
-        'Також буде очищено картки заявок у Telegram і повідомлення про акти у групі.'
+      `Прибрати вибрані заявки з робочого списку (${ids.length})?\n\n` +
+      'Заявки з історією виплат або зареєстрованих виправлень перейдуть до архіву разом з актами та історією. ' +
+      'Решту заявок буде видалено разом із записами про роботи, актами, файлами та картками в Telegram.'
     );
     if (!confirmed) return;
+    deleteInFlight.current = true;
+    listVersion.current++;
     setDeletingSelected(true);
+    setDeleteNotice('');
+    setDeleteReasons(new Map());
     try {
-      const result = await deleteSelectedApplications(ids);
-      const failed = new Set(result.failedIds);
-      const deleted = new Set(ids.filter(id => !failed.has(id)));
-      setApplications(current => current.filter(app => !deleted.has(app.id)));
-      setSelectedIds(failed);
-      if (selected && deleted.has(selected.id)) setSelected(null);
-      if (result.failed) {
-        showToast(`Видалено ${result.deleted} з ${result.total}. Не вдалося: ${result.failed}`, 'error');
-      } else {
-        showToast(`Видалено ${result.deleted} заявок`, 'success');
+      let result: DeleteSelectedApplicationsResult | undefined;
+      let issue = '';
+      try {
+        result = await deleteSelectedApplications(ids);
+      } catch (err) {
+        issue = err instanceof Error ? err.message : 'Сервер не підтвердив операцію.';
       }
-    } catch (error) {
-      showToast(error instanceof Error ? error.message : 'Не вдалося видалити вибрані заявки', 'error');
+      // Only a fresh working-list read may remove rows. Older polls are ignored.
+      const fresh = await readList();
+      if (!fresh) {
+        setDeleteNotice([issue, 'Не вдалося перевірити оновлений список. Оновіть сторінку перед повторною дією.'].filter(Boolean).join(' '));
+        return;
+      }
+      const present = new Set(fresh.map(app => app.id));
+      const stillListed = ids.filter(id => present.has(id));
+      setSelectedIds(new Set(stillListed));
+      if (selected && ids.includes(selected.id) && !present.has(selected.id)) setSelected(null);
+      if (!result) {
+        setDeleteNotice(`${issue} У робочому списку залишилося ${stillListed.length} із ${ids.length}.`);
+        return;
+      }
+      const reasons = new Map(result.reasons);
+      const failed = new Set(result.failedIds);
+      for (const id of stillListed) {
+        if (!reasons.has(id)) reasons.set(id, failed.has(id) ?
+          'Сервер не зміг обробити заявку.' : 'Після оновлення заявка залишається у робочому списку.');
+      }
+      setDeleteReasons(reasons);
+      const deleted = result.deletedIds.filter(id => !present.has(id)).length;
+      const archived = result.archivedIds.filter(id => !present.has(id)).length;
+      const summary = `Видалено: ${deleted}. В архіві: ${archived}.`;
+      if (stillListed.length || failed.size) {
+        setDeleteNotice(`${summary} Не вдалося: ${failed.size}. У робочому списку: ${stillListed.length}.`);
+      } else {
+        showToast(summary, 'success');
+      }
     } finally {
-      await loadApplications();
+      deleteInFlight.current = false;
       setDeletingSelected(false);
     }
   };
@@ -760,6 +788,10 @@ export default function Applications({
           )}
         </div>
 
+        {isOwner && deleteNotice && <div role="alert" className="mb-3 flex items-start justify-between gap-3 rounded-xl border border-amber-400/30 bg-[#252332] p-3 text-sm text-amber-100">
+          <span>{deleteNotice}</span>
+          <button type="button" aria-label="Закрити результат операції" onClick={() => setDeleteNotice('')}><X size={16} /></button>
+        </div>}
         <div className="md:hidden space-y-3">
           {loading ? (
             <div className="rounded-2xl border border-white/5 bg-[#141720] px-4 py-10">
@@ -834,6 +866,8 @@ export default function Applications({
                   <span
                     className={`absolute inset-y-0 left-0 w-1 ${MOBILE_STATUS_ACCENT[app.status]}`}
                   />
+
+                  {deleteReasons.has(app.id) && <p role="alert" className="mb-3 pr-12 text-sm text-amber-300">{deleteReasons.get(app.id)}</p>}
 
                   <div className={`mb-3 flex items-start justify-between gap-3 ${isOwner ? 'pr-10' : ''}`}>
                     <div className="min-w-0">
@@ -1085,6 +1119,7 @@ export default function Applications({
                           <span className="font-mono text-xs text-blue-400">
                             <bdi className="rpv-application-number">{app.number}</bdi>
                           </span>
+                          {deleteReasons.has(app.id) && <p role="alert" className="mt-1 max-w-64 whitespace-normal text-xs text-amber-300">{deleteReasons.get(app.id)}</p>}
                         </td>
 
                         <td className="px-4 py-3 text-slate-400 whitespace-nowrap">
@@ -1156,6 +1191,7 @@ export default function Applications({
       {isOwner && selectedCount > 0 && createPortal(
         <div role="group" aria-label="Масові дії із заявками"
           className="fixed inset-x-3 bottom-[calc(74px+env(safe-area-inset-bottom))] z-50 mx-auto flex max-w-md flex-wrap items-center gap-2 rounded-2xl border border-slate-600 bg-[#102336] p-2.5 text-slate-100 shadow-xl lg:bottom-5">
+          {deleteNotice && <p className="w-full px-1 text-xs text-amber-200">{deleteNotice}</p>}
           <strong className="mr-auto pl-1 text-sm" role="status">Вибрано {selectedCount}</strong>
           <button type="button" disabled={deletingSelected} onClick={() => setSelectedIds(new Set())}
             className="min-h-11 rounded-lg px-2 text-sm text-slate-300 disabled:opacity-50">Зняти вибір</button>
