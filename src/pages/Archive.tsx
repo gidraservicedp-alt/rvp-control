@@ -32,6 +32,8 @@ interface ArchiveItem {
   status: ApplicationStatus;
   amount: number;
   createdAt: string;
+  archivedAt: string | null;
+  actualVolume: number | null;
   contractorId: string | null;
   contractorName: string;
 }
@@ -47,14 +49,51 @@ interface Props {
 
 type ArchiveTab =
   | 'all'
+  | 'archived'
   | 'completed'
   | 'cancelled';
 
 const PAGE_SIZE = 15;
 
+async function loadArchiveItems(): Promise<ArchiveItem[]> {
+  const items: ArchiveItem[] = [];
+  for (let offset = 0; ; offset += 500) {
+    const { data, error } = await supabase.from('applications')
+      .select(`
+        id, application_number, title, address, status, payout_amount,
+        created_at, contractor_id, actual_volume, rpv_order_archives(archived_at),
+        contractor:contractors(id, first_name, last_name)
+      `)
+      .or('status.in.(completed,cancelled),rpv_order_archives.not.is.null')
+      .order('created_at', { ascending: false }).order('id')
+      .range(offset, offset + 499);
+    if (error) throw new Error(error.message);
+    for (const row of data ?? []) {
+      const contractor = Array.isArray(row.contractor) ? row.contractor[0] : row.contractor;
+      const marker = Array.isArray(row.rpv_order_archives) ? row.rpv_order_archives[0] : row.rpv_order_archives;
+      items.push({
+        id: String(row.id),
+        number: row.application_number ?? '—',
+        title: row.title ?? '—',
+        address: row.address ?? '—',
+        status: normalizeStatus(row.status),
+        amount: Number(row.payout_amount) || 0,
+        createdAt: row.created_at,
+        archivedAt: marker?.archived_at ?? null,
+        actualVolume: row.actual_volume == null ? null : Number(row.actual_volume),
+        contractorId: row.contractor_id ?? contractor?.id ?? null,
+        contractorName: [contractor?.first_name, contractor?.last_name].filter(Boolean).join(' ') || '—',
+      });
+    }
+    if (!data || data.length < 500) break;
+  }
+  return items.sort((a, b) => Date.parse(b.archivedAt ?? b.createdAt) - Date.parse(a.archivedAt ?? a.createdAt));
+}
+
 export default function Archive({
   onNavigateToApplications,
 }: Props) {
+  const [detail, setDetail] = useState<ArchiveItem | null>(null);
   const [items, setItems] =
     useState<ArchiveItem[]>([]);
 
@@ -94,32 +133,7 @@ export default function Archive({
         appResult,
         contractorResult,
       ] = await Promise.all([
-        supabase
-          .from('applications')
-          .select(`
-            id,
-            application_number,
-            title,
-            address,
-            status,
-            payout_amount,
-            created_at,
-            contractor_id,
-            contractor:contractors (
-              id,
-              first_name,
-              last_name
-            )
-          `)
-          .in('status', [
-            'completed',
-            'cancelled',
-          ])
-          .order('created_at', {
-            ascending: false,
-          })
-          .limit(500),
-
+        loadArchiveItems(),
         supabase
           .from('contractors')
           .select(
@@ -130,80 +144,13 @@ export default function Archive({
           }),
       ]);
 
-      if (appResult.error) {
-        throw new Error(
-          appResult.error.message,
-        );
-      }
-
       if (contractorResult.error) {
         console.error(
           contractorResult.error,
         );
       }
 
-      const rows =
-        (appResult.data ??
-          []) as unknown as any[];
-
-      setItems(
-        rows.map(row => {
-          const contractor =
-            Array.isArray(
-              row.contractor,
-            )
-              ? row.contractor[0]
-              : row.contractor;
-
-          const contractorName =
-            [
-              contractor?.first_name,
-              contractor?.last_name,
-            ]
-              .filter(Boolean)
-              .join(' ') || '—';
-
-          return {
-            id: String(row.id),
-
-            number:
-              row.application_number ??
-              '—',
-
-            title:
-              row.title ?? '—',
-
-            address:
-              row.address ?? '—',
-
-            status:
-              normalizeStatus(
-                row.status,
-              ),
-
-            amount:
-              Number(
-                row.payout_amount,
-              ) || 0,
-
-            createdAt:
-              row.created_at,
-
-            contractorId:
-              row.contractor_id
-                ? String(
-                    row.contractor_id,
-                  )
-                : contractor?.id
-                  ? String(
-                      contractor.id,
-                    )
-                  : null,
-
-            contractorName,
-          };
-        }),
-      );
+      setItems(appResult);
 
       setContractors(
         (
@@ -268,6 +215,7 @@ export default function Archive({
 
     return {
       total: items.length,
+      archived: items.filter(item => item.archivedAt).length,
       completed:
         completed.length,
       cancelled:
@@ -289,6 +237,7 @@ export default function Archive({
 
       return items.filter(
         item => {
+          if (tab === 'archived' && !item.archivedAt) return false;
           if (
             tab === 'completed' &&
             item.status !==
@@ -385,6 +334,10 @@ export default function Archive({
   const openApplication = (
     item: ArchiveItem,
   ) => {
+    if (item.archivedAt) {
+      setDetail(item);
+      return;
+    }
     sessionStorage.setItem(
       'rvp-open-application-id',
       item.id,
@@ -466,10 +419,33 @@ export default function Archive({
   // RENDER
   // =====================================================
 
+  if (detail) {
+    return (
+      <PageHeader pageTitle={detail.number} pageSubtitle="Архів заявок" actions={
+        <button className="ws-button" onClick={() => setDetail(null)}>До архіву</button>
+      }>
+        <article className="ws-history-card space-y-3">
+          <h2 className="text-lg font-semibold text-white">{detail.title}</h2>
+          <p>{detail.address}</p>
+          <dl className="grid grid-cols-2 gap-3 text-sm">
+            {[
+              ['Статус', detail.status],
+              ['Підрядник', detail.contractorName],
+              ['Фактичний обсяг', detail.actualVolume == null ? 'Не вказано' : `${detail.actualVolume} м³`],
+              ['Виплата виконавцю', formatCurrency(detail.amount)],
+              ['Створено', formatDate(detail.createdAt)],
+              ['Архівовано', formatDate(detail.archivedAt!)],
+            ].map(([label, value]) => <div key={label}><dt className="text-slate-400">{label}</dt><dd>{value}</dd></div>)}
+          </dl>
+        </article>
+      </PageHeader>
+    );
+  }
+
   return (
     <PageHeader
       pageTitle="Архів"
-      pageSubtitle="Виконані та скасовані заявки"
+      pageSubtitle="Виконані, скасовані й архівовані власником заявки"
       actions={
         <button
           onClick={load}
@@ -581,6 +557,8 @@ export default function Archive({
             'Усі',
             stats.total,
           )}
+
+          {tabButton('archived', 'З робочого списку', stats.archived)}
 
           {tabButton(
             'completed',
@@ -778,6 +756,7 @@ export default function Archive({
                           <span className="font-mono text-xs font-semibold text-blue-400">
                             <bdi className="rpv-application-number">{item.number}</bdi>
                           </span>
+                          {item.archivedAt && <small className="block text-slate-400">Архівовано {formatDate(item.archivedAt)}</small>}
                         </td>
 
                         <td className="max-w-[240px] px-4 py-3.5">
@@ -825,10 +804,11 @@ export default function Archive({
                         </td>
 
                         <td className="px-4 py-3.5 text-right">
-                          <ExternalLink
-                            size={14}
-                            className="text-slate-700 transition group-hover:text-blue-400"
-                          />
+                          <button type="button" aria-label={`Відкрити заявку ${item.number}`}
+                            onClick={event => { event.stopPropagation(); openApplication(item); }}
+                            className="p-2 text-slate-500 hover:text-blue-400">
+                            <ExternalLink size={14} />
+                          </button>
                         </td>
 
                       </tr>
