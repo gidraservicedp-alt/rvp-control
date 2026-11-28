@@ -12261,105 +12261,27 @@ async function notifyApplicationFromWeb(
 // DELETE APPLICATION FROM RVP CONTROL + TELEGRAM
 // =====================================================
 
-async function deleteApplicationFromWeb(applicationId: string) {
-  const { data: application, error: appError } = await supabase
-    .from("applications")
-    .select("id,application_number,telegram_chat_id,telegram_message_id")
-    .eq("id", applicationId)
-    .maybeSingle();
+async function deleteApplicationFromWeb(applicationId: string, ownerId: string) {
+  const { data, error } = await supabase.rpc("rpv_delete_order_atomic", {
+    p_application: applicationId,
+    p_owner: ownerId,
+  });
+  if (error) return { ok: false, error: error.message };
 
-  if (appError) return { ok: false, error: appError.message };
-  if (!application) return { ok: true, already_deleted: true, application_id: applicationId };
-
-  const { data: acts, error: actsError } = await supabase
-    .from("acts")
-    .select("id,group_chat_id,group_message_id")
-    .eq("application_id", applicationId);
-
-  if (actsError) return { ok: false, error: `acts: ${actsError.message}` };
-
-  // 1) Delete linked act cards from the Telegram work group.
-  for (const act of acts || []) {
-    if (act.group_chat_id && act.group_message_id) {
-      const tg = await telegram("deleteMessage", {
-        chat_id: act.group_chat_id,
-        message_id: act.group_message_id,
-      });
-      if (!tg?.ok) {
-        console.warn("DELETE ACT TELEGRAM MESSAGE:", act.id, tg?.description || tg?.error);
-      }
+  // The database has committed before any Telegram card is removed.
+  for (const message of data.messages) {
+    try {
+      const result = await telegram("deleteMessage", message);
+      if (!result?.ok) console.warn("Telegram card cleanup failed", applicationId, result?.description);
+    } catch {
+      console.warn("Telegram card cleanup failed", applicationId);
     }
   }
-
-  // 2) Delete the application card from the contractor's private bot chat.
-  if (application.telegram_chat_id && application.telegram_message_id) {
-    const tg = await telegram("deleteMessage", {
-      chat_id: application.telegram_chat_id,
-      message_id: application.telegram_message_id,
-    });
-    if (!tg?.ok) {
-      console.warn("DELETE APPLICATION TELEGRAM MESSAGE:", applicationId, tg?.description || tg?.error);
-    }
-  }
-
-  const actIds = (acts || []).map((a: any) => a.id).filter(Boolean);
-
-  // 3) Delete DB children first so foreign keys do not block the application delete.
-  if (actIds.length) {
-    const { error } = await supabase.from("act_files").delete().in("act_id", actIds);
-    if (error) return { ok: false, error: `act_files: ${error.message}` };
-  }
-
-  for (const table of ["application_files", "application_comments"]) {
-    const { error } = await supabase.from(table).delete().eq("application_id", applicationId);
-    if (
-      error &&
-      !String(error.message).toLowerCase().includes("could not find the table") &&
-      !String(error.message).toLowerCase().includes("schema cache")
-    ) {
-      return { ok: false, error: `${table}: ${error.message}` };
-    }
-  }
-
-  // Notification center records for this application.
-  const { error: notificationsError } = await supabase
-    .from("notifications")
-    .delete()
-    .eq("application_id", applicationId);
-  if (
-    notificationsError &&
-    !String(notificationsError.message).toLowerCase().includes("could not find the table") &&
-    !String(notificationsError.message).toLowerCase().includes("schema cache")
-  ) {
-    return { ok: false, error: `notifications: ${notificationsError.message}` };
-  }
-
-  const { error: historyError } = await supabase
-    .from("work_history")
-    .delete()
-    .eq("application_id", applicationId);
-  if (historyError) return { ok: false, error: `work_history: ${historyError.message}` };
-
-  const { error: deleteActsError } = await supabase
-    .from("acts")
-    .delete()
-    .eq("application_id", applicationId);
-  if (deleteActsError) return { ok: false, error: `acts: ${deleteActsError.message}` };
-
-  // Remove unfinished bot sessions that still point at this application.
-  await supabase.from("bot_sessions").delete().like("state", `%${applicationId}%`);
-
-  const { error: deleteAppError } = await supabase
-    .from("applications")
-    .delete()
-    .eq("id", applicationId);
-
-  if (deleteAppError) return { ok: false, error: deleteAppError.message };
-
   return {
     ok: true,
     application_id: applicationId,
-    application_number: application.application_number,
+    application_number: data.application_number,
+    already_deleted: data.already_deleted === true,
   };
 }
 
@@ -12985,7 +12907,7 @@ Deno.serve(
 
           const results = await Promise.allSettled(
             batch.map((applicationId) =>
-              deleteApplicationFromWeb(applicationId)
+              deleteApplicationFromWeb(applicationId, user.id)
             ),
           );
 
@@ -13070,7 +12992,7 @@ Deno.serve(
           });
         }
 
-        const result = await deleteApplicationFromWeb(applicationId);
+        const result = await deleteApplicationFromWeb(applicationId, user.id);
 
         return new Response(JSON.stringify(result), {
           status: result.ok ? 200 : 400,
