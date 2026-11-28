@@ -12261,12 +12261,30 @@ async function notifyApplicationFromWeb(
 // DELETE APPLICATION FROM RVP CONTROL + TELEGRAM
 // =====================================================
 
-async function deleteApplicationFromWeb(applicationId: string, ownerId: string) {
-  const { data, error } = await supabase.rpc("rpv_delete_order_atomic", {
+function orderRemovalError(code: string, message: string) {
+  if (code === "23503") {
+    if (message.includes("rpv_payout_events")) return "Заявку захищено історією виплат.";
+    if (message.includes("rpv_order_revisions")) return "Заявку захищено історією змін.";
+    return "Заявка має пов’язані записи, які потрібно зберегти.";
+  }
+  if (code === "42501") return "Для цієї дії потрібні активні права власника.";
+  if (code === "22P02") return "Некоректний ідентифікатор заявки.";
+  return "Сервер не підтвердив видалення заявки.";
+}
+
+async function deleteApplicationFromWeb(applicationId: string, ownerId: string, archiveProtected = false) {
+  const rpc = archiveProtected ? "rpv_remove_order_atomic" : "rpv_delete_order_atomic";
+  const { data, error } = await supabase.rpc(rpc, {
     p_application: applicationId,
     p_owner: ownerId,
   });
-  if (error) return { ok: false, error: error.message };
+  if (error) {
+    console.warn("Order removal failed", applicationId, error.code);
+    return { ok: false, error: orderRemovalError(error.code, error.message) };
+  }
+  if (data.archived === true) {
+    return { ok: true, archived: true, application_id: applicationId };
+  }
 
   // The database has committed before any Telegram card is removed.
   for (const message of data.messages) {
@@ -12897,17 +12915,18 @@ Deno.serve(
           );
         }
 
-        let deleted = 0;
-        const failedIds: string[] = [];
+        const archiveProtected = update.archive_protected === true;
+        const deletedIds: string[] = [];
+        const archivedIds: string[] = [];
+        const failures: { id: string; error: string }[] = [];
 
-        // Delete in small parallel batches: UI reacts instantly, while Telegram
-        // and DB cleanup finish quickly without flooding Telegram Bot API.
+        // Bound concurrent transactions and Telegram cleanup requests.
         for (let offset = 0; offset < ids.length; offset += 5) {
           const batch = ids.slice(offset, offset + 5);
 
           const results = await Promise.allSettled(
             batch.map((applicationId) =>
-              deleteApplicationFromWeb(applicationId, user.id)
+              deleteApplicationFromWeb(applicationId, user.id, archiveProtected)
             ),
           );
 
@@ -12918,16 +12937,11 @@ Deno.serve(
               result.status === "fulfilled" &&
               result.value?.ok
             ) {
-              deleted += 1;
+              if (result.value.archived === true) archivedIds.push(id);
+              else deletedIds.push(id);
             } else {
-              failedIds.push(id);
-              console.error(
-                "BULK DELETE APPLICATION ERROR:",
-                id,
-                result.status === "rejected"
-                  ? result.reason
-                  : result.value?.error,
-              );
+              const error = result.status === "fulfilled" ? result.value.error : null;
+              failures.push({ id, error: error || "Сервер не підтвердив видалення заявки." });
             }
           });
         }
@@ -12936,9 +12950,13 @@ Deno.serve(
           JSON.stringify({
             ok: true,
             total: ids.length,
-            deleted,
-            failed: failedIds.length,
-            failed_ids: failedIds,
+            deleted: deletedIds.length,
+            deleted_ids: deletedIds,
+            archived: archivedIds.length,
+            archived_ids: archivedIds,
+            failed: failures.length,
+            failed_ids: failures.map(failure => failure.id),
+            failures,
           }),
           {
             status: 200,
