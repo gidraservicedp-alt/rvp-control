@@ -1,3 +1,4 @@
+import SupplierArchive from './SupplierArchive';
 import { useState, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -134,6 +135,7 @@ function ContractorProfileModal({
               <p className="text-xs text-slate-500">Виконано</p>
             </div>
           </div>
+          <SupplierArchive key={contractor.id} contractor={contractor.id} />
           <FinanceWorkspace contractor={contractor.id} compact />
 
           {/* Telegram admin access */}
@@ -355,6 +357,7 @@ export default function Contractors({ initialId, onRecordClose }: { initialId?: 
           </button>
         }
       >
+        <SupplierArchive />
         <div className="md:hidden space-y-3" data-mobile-contractors>
           {loading ? (
             <div className="rounded-2xl border border-white/5 bg-[#141720] py-10 text-center">
