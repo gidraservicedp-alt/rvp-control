@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import './phone-directory.css';
-import { Phone, ChevronRight, Search, UserRound } from 'lucide-react';
+import { Phone, MoreVertical, Search, UserRound } from 'lucide-react';
 import { portal } from '@/portal/api';
 
 type Contact = {card:string|null; worker:string|null; phone:string|null; title:string; tags:string[]; cost:number|null; jobs:number};
@@ -30,6 +30,15 @@ export default function PhoneDirectory({openWorker}:{openWorker:(id:string)=>voi
     load().catch(e=>{if(valid)setError(e.message);}).finally(()=>{if(valid)setBusy(false);});
     return ()=>{valid=false;};
   },[contact,jobPage,page,query]);
+  useEffect(() => {
+    const next = term.trim();
+    if (next === query) return;
+    const timer = window.setTimeout(() => {
+      setPage(0);
+      setQuery(next);
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [term, query]);
   const back=()=>{setContact(null);setJobPage(0);};
   return <section className="phone-directory">
     {contact ? <><button className="ws-button" onClick={back}>До всіх підрядників</button>
@@ -48,10 +57,26 @@ export default function PhoneDirectory({openWorker}:{openWorker:(id:string)=>voi
         <Search size={17}/><input aria-label="Пошук у довіднику" placeholder="Телефон, ім’я або район" value={term} maxLength={80} onChange={e=>setTerm(e.target.value)}/>
         <button className="ws-button">Знайти</button>{query && <button type="button" className="ws-button" onClick={()=>{setTerm('');setQuery('');setPage(0);}}>Скинути</button>}
       </form>
-      <div className="pd-list">{rows.map(c=><button type="button" key={c.card||c.worker} className="pd-row" onClick={()=>{
-        if(c.card){setContact(c);setJobPage(0);}else if(c.worker)openWorker(c.worker);
-      }}><span className="pd-avatar"><UserRound size={18}/></span><span className="pd-person"><strong>{c.title}</strong>
-      <small>{c.phone || 'Телефон не вказано'}</small>{!!c.tags.length && <span className="pd-tags">{c.tags.slice(0,2).map(tag=><span key={tag}>{tag}</span>)}{c.tags.length>2 && <span>+{c.tags.length-2}</span>}</span>}</span><ChevronRight size={17}/></button>)}</div>
+      <div className="pd-list">{rows.map(c=>{
+        const open=()=>{if(c.card){setContact(c);setJobPage(0);}else if(c.worker)openWorker(c.worker);};
+        const words=c.title.normalize('NFKC').match(/[\p{L}\p{N}]+/gu) || [];
+        const initials=(words.length>1 ? words.slice(0,2).map(word=>word.charAt(0)).join('') : (words[0]||'').slice(0,2)).toLocaleUpperCase('uk');
+        const number=c.phone?.replace(/^(\+380)(\d{2})(\d{3})(\d{2})(\d{2})$/,'$1 $2 $3 $4 $5');
+        return <article className="pd-row" key={c.card||c.worker}>
+          <button type="button" className="pd-open" onClick={open} aria-label={'Відкрити картку '+c.title}>
+            <span className="pd-avatar" aria-hidden="true">{initials||<UserRound size={18}/>}</span>
+            <span className="pd-person"><strong>{c.title}</strong><small>{number||'Без номера'}</small>
+              <span className="pd-tags"><span className="pd-source">{c.worker?'РПВ Контроль':'KeyCRM'}</span>
+                {c.tags.slice(0,2).map(tag=><span key={tag}>{tag}</span>)}{c.tags.length>2 && <span>+{c.tags.length-2}</span>}
+              </span>
+            </span>
+          </button>
+          {c.phone && <a className="pd-call" href={'tel:'+c.phone} aria-label={'Зателефонувати '+c.title}><Phone size={18}/></a>}
+          <details className="pd-actions" name="contact-actions"><summary aria-label={'Дії для '+c.title}><MoreVertical size={18}/></summary>
+            <div><button onClick={open}>Відкрити картку</button>{c.phone && <a href={'sms:'+c.phone}>Написати SMS</a>}</div>
+          </details>
+        </article>;
+      })}</div>
       {!busy && !error && !rows.length && <p>Збігів немає.</p>}
     </>}
     {busy && <p role="status">Завантажуємо…</p>}{error && <p role="alert">{error}</p>}
