@@ -12939,7 +12939,7 @@ Deno.serve(
         if (
           adminError ||
           !adminUser?.is_active ||
-          !["owner", "admin"].includes(adminUser.role)
+          adminUser.role !== "owner"
         ) {
           return new Response(JSON.stringify({ ok: false, error: "Forbidden" }), {
             status: 403,
@@ -13055,7 +13055,7 @@ Deno.serve(
           .eq("user_id", user.id)
           .maybeSingle();
 
-        if (adminError || !adminUser?.is_active || !["owner", "admin"].includes(adminUser.role)) {
+        if (adminError || !adminUser?.is_active || adminUser.role !== "owner") {
           return new Response(JSON.stringify({ ok: false, error: "Forbidden" }), {
             status: 403,
             headers: { ...corsHeaders, "Content-Type": "application/json" },
