@@ -204,11 +204,11 @@ function NativeStatistics() {
 }
 
 export default function Statistics() {
-  const [source, setSource] = useState<'crm' | 'rpv'>('crm');
+  const [source, setSource] = useState<'contractors' | 'rpv'>('contractors');
   return (
-    <PageHeader pageTitle="Статистика" pageSubtitle="Історія підрядників та показники заявок">
-      <nav aria-label="Розділи статистики" className="mb-5 flex flex-wrap gap-2">
-        {([['crm', 'Підрядники KeyCRM'], ['rpv', 'Заявки РПВ Контроль']] as const).map(([value, label]) => (
+    <PageHeader pageTitle="Статистика" pageSubtitle="Підрядники, обсяги робіт і розрахунки">
+      <nav aria-label="Розділи статистики" className="mb-3 flex flex-wrap gap-2">
+        {([['contractors', 'Підрядники'], ['rpv', 'Графіки РПВ']] as const).map(([value, label]) => (
           <button key={value} type="button" aria-pressed={source === value} onClick={() => setSource(value)}
             className={`min-h-11 rounded-xl border px-4 text-sm font-semibold ${source === value
               ? 'border-sky-400/60 bg-sky-400/15 text-sky-200'
@@ -217,7 +217,7 @@ export default function Statistics() {
           </button>
         ))}
       </nav>
-      {source === 'crm' ? <ContractorWorkHistory /> : <NativeStatistics />}
+      {source === 'contractors' ? <ContractorWorkHistory /> : <NativeStatistics />}
     </PageHeader>
   );
 }

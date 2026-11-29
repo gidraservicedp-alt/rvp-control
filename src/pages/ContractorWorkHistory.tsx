@@ -1,233 +1,396 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { ChevronDown, ChevronLeft, ChevronRight, Loader2, Phone, RefreshCw, Search, UsersRound } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
+import { normalizeStatus } from '@/utils/helpers';
+import {
+  emptyContractorFilters,
+  type ContractorFilters, type ContractorGroup, type ContractorMetrics,
+  type ContractorOrder, type ContractorStatistics, type ContractorView,
+} from '@/lib/contractorStatistics';
+import './contractor-statistics.css';
 
-type Filters = { query: string; from: string; to: string };
-type Service = { service: string; qty: number | null; unit: string | null; evidence: string | null };
-type Group = { contractor: string; contractor_key: string; orders: number; completed_orders: number };
-type View = 'groups' | 'orders' | 'mentions';
-type Assignment = {
-  contractor_key: string;
-  evidence: 'assigned' | 'comment';
-  order_no: string;
-  day: string | null;
-  date_basis: string;
-  contractor: string;
-  status: string;
-  completed: boolean;
-  site: string | null;
-  buyer: string | null;
-  azk_code: string | null;
-  services: Service[];
-  rpv_confirmed_m3: number | null;
-  upg_billable_m3: number | null;
-};
-type History = {
-  total_orders: number;
-  unassigned_orders: number;
-  total_included_orders: number;
-  total_contractors: number;
-  total_assignments: number;
-  completed_orders: number;
-  mention_links: number;
-  mentioned_orders: number;
-  rows: (Assignment | Group)[];
-  page_size: number;
-};
-
-const emptyFilters: Filters = { query: '', from: '', to: '' };
 const numbers = new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 3 });
+const money = new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 2 });
 const dates = new Intl.DateTimeFormat('uk-UA', { timeZone: 'UTC' });
-const inputStyle = 'min-h-11 w-full min-w-0 rounded-lg border border-slate-600 bg-slate-950 px-3 text-base text-white';
-const buttonStyle = 'inline-flex min-h-11 items-center justify-center gap-1 rounded-lg border border-slate-600 px-3 text-sm font-medium text-slate-200 disabled:opacity-40';
+const serviceNames: Record<string, string> = {
+  rpv: 'Відкачування РПВ', grease: 'Жировловлювачі', cleaning: 'Прочищення',
+  washing: 'Гідродинамічне розмивання', other: 'Інші послуги',
+};
+const sourceNames = { keycrm: 'KeyCRM', rpv: 'РПВ Контроль' };
 
-function formatDay(iso: string) {
-  return dates.format(new Date(iso.slice(0, 10) + 'T00:00:00Z'));
+function formatDay(value: string | null) {
+  if (!value) return 'Немає дати';
+  const date = new Date(value.slice(0, 10) + 'T00:00:00Z');
+  return Number.isNaN(date.valueOf()) ? 'Немає дати' : dates.format(date);
 }
 
-function AssignmentCard({ job }: { job: Assignment }) {
-  return (
-    <article className="min-w-0 rounded-xl border border-slate-700 bg-[#132236] p-4">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <h3 className="min-w-0 break-words text-base font-semibold text-white">{job.contractor}</h3>
-        <span className={`rounded-md px-2 py-1 text-xs ${job.completed ? 'bg-emerald-950 text-emerald-200' : 'bg-slate-700 text-slate-200'}`}>{job.status}</span>
-      </div>
-      {job.evidence === 'comment' && <p className="mt-2 text-xs font-medium text-amber-200">Телефон згадано · призначення не підтверджено</p>}
-      <p className="mt-1 text-sm font-medium text-sky-200">KeyCRM № {job.order_no}</p>
-      {job.day && <p className="mt-1 text-sm text-slate-300">{job.date_basis} · <time dateTime={job.day}>{formatDay(job.day)}</time></p>}
-      <p className="mt-3 break-words text-sm font-semibold text-slate-100">
-        {[job.buyer, job.azk_code && `АЗК ${job.azk_code}`].filter(Boolean).join(' · ') || (job.site ? 'Об’єкт' : 'Об’єкт не вказано')}
-      </p>
-      {job.site && <p className="mt-0.5 break-words text-sm text-slate-300">{job.site}</p>}
-      {job.evidence !== 'comment' && (job.services.length > 0 ? (
-        <div className="mt-3 border-t border-slate-700 pt-3"><h4 className="mb-2 text-xs font-semibold text-slate-300">Послуги заявки</h4>
-        <ul className="grid gap-2">
-          {job.services.map((line, index) => (
-            <li key={index} className="flex flex-wrap items-baseline justify-between gap-x-2 text-sm">
-              <span className="min-w-0 break-words text-slate-200">{line.service}</span>
-              <span className="text-right font-medium tabular-nums text-slate-100">
-                {line.qty == null ? 'Кількість не вказано' : [numbers.format(line.qty), line.unit].filter(Boolean).join(' ')}
-              </span>
-              {line.evidence && <small className="w-full break-words text-slate-400">{line.evidence}</small>}
-            </li>
-          ))}
-        </ul></div>
-      ) : <p className="mt-3 text-sm text-slate-400">Послугу не вказано.</p>)}
-      {job.evidence !== 'comment' && (job.rpv_confirmed_m3 != null || job.upg_billable_m3 != null) && (
-        <dl className="mt-3 grid gap-1 border-t border-slate-700 pt-2 text-sm">
-          {job.rpv_confirmed_m3 != null && <div className="flex flex-wrap justify-between gap-x-2">
-            <dt className="text-slate-300">Підтверджено РПВ за заявкою</dt><dd className="font-semibold text-sky-200">{numbers.format(job.rpv_confirmed_m3)} м³</dd>
-          </div>}
-          {job.upg_billable_m3 != null && <div className="flex flex-wrap justify-between gap-x-2">
-            <dt className="text-slate-300">РПВ до розрахунку UPG</dt><dd className="font-semibold text-slate-200">{numbers.format(job.upg_billable_m3)} м³</dd>
-          </div>}
+function Quantity({ value, unit = '' }: { value: number | null; unit?: string }) {
+  return value == null ? <span className="cs-unknown" title="Немає підтверджених даних">—</span>
+    : <>{numbers.format(value)}{unit && <span className="cs-unit"> {unit}</span>}</>;
+}
+
+function Currency({ value }: { value: number | null }) {
+  return value == null ? <span className="cs-unknown" title="Суму не підтверджено">—</span>
+    : <>{money.format(value)}<span className="cs-unit"> грн</span></>;
+}
+
+function Tags({ values }: { values: string[] }) {
+  const tags = [...new Set(values)];
+  return tags.length ? <div className="cs-tags">{tags.map(tag => <span key={tag}>{tag}</span>)}</div> : null;
+}
+
+function DataNotes({ metrics, financialAccess }: { metrics: ContractorMetrics; financialAccess: boolean }) {
+  const notes = [
+    financialAccess && metrics.unknown_payment_orders > 0 && `Оплати KeyCRM: звірити ${numbers.format(metrics.unknown_payment_orders)}`,
+    financialAccess && metrics.missing_amount_orders > 0 && `Суми для звірки: ${numbers.format(metrics.missing_amount_orders)}`,
+    metrics.missing_quantity_orders > 0 && `Неповні обсяги: ${numbers.format(metrics.missing_quantity_orders)}`,
+    metrics.unallocated_orders > 0 && `Обсяги не розподілені: ${numbers.format(metrics.unallocated_orders)}`,
+  ].filter(Boolean);
+  return notes.length ? <ul className="cs-data-notes" aria-label="Дані для звірки">{notes.map(note => <li key={String(note)}>{note}</li>)}</ul> : null;
+}
+
+function VolumeMetrics({ metrics }: { metrics: ContractorMetrics }) {
+  return <dl className="cs-volume-metrics">
+    <div><dt>РПВ · факт</dt><dd><Quantity value={metrics.rpv_m3} unit="м³" /></dd></div>
+    <div><dt>Жировловлювачі</dt><dd><Quantity value={metrics.grease_m3} unit="м³" /></dd></div>
+    <div><dt>Прочищення</dt><dd><Quantity value={metrics.cleaning_m} unit="пог. м" /></dd></div>
+    <div><dt>Розмивання</dt><dd><Quantity value={metrics.washing_services} unit="послуг" /></dd></div>
+  </dl>;
+}
+
+function FinanceMetrics({ metrics, nativeOrders }: { metrics: ContractorMetrics; nativeOrders?: number }) {
+  return <dl className="cs-finance-metrics">
+    <div><dt>Закупівля KeyCRM</dt><dd><Currency value={metrics.crm_procurement_uah} /></dd></div>
+    <div><dt>Нараховано РПВ</dt><dd><Currency value={nativeOrders === 0 ? null : metrics.native_accrued_uah} /></dd></div>
+    <div><dt>Сплачено РПВ</dt><dd><Currency value={nativeOrders === 0 ? null : metrics.native_paid_uah} /></dd></div>
+    <div><dt>Борг РПВ</dt><dd className={metrics.native_debt_uah ? 'cs-debt' : ''}><Currency value={nativeOrders === 0 ? null : metrics.native_debt_uah} /></dd></div>
+  </dl>;
+}
+
+function ContractorRoster({ groups, financialAccess, open }: {
+  groups: ContractorGroup[]; financialAccess: boolean; open: (group: ContractorGroup) => void;
+}) {
+  return <>
+    <div className="cs-table-wrap" tabIndex={0} role="region" aria-label="Таблиця підрядників, можна прокрутити горизонтально">
+      <table className="cs-table">
+        <caption className="sr-only">Підрядники, підтверджені роботи, обсяги та розрахунки за вибраними умовами</caption>
+        <thead><tr>
+          <th scope="col">Підрядник</th><th scope="col">Замовлення</th>
+          <th scope="col">РПВ, м³<br /><span>факт</span></th>
+          <th scope="col">Жировловлювачі,<br />м³</th><th scope="col">Прочищення,<br />пог. м</th>
+          <th scope="col">Розмивання,<br />послуг</th>
+          {financialAccess && <><th scope="col">Закупівля<br />KeyCRM</th><th scope="col">Розрахунки<br />РПВ Контроль</th></>}
+          <th scope="col">Остання<br />виконана робота</th>
+        </tr></thead>
+        <tbody>{groups.map(group => <tr key={group.contractor_key}>
+          <th scope="row"><button className="cs-person-button" type="button" onClick={() => open(group)}>
+            <strong>{group.contractor}</strong><span>Картка та історія</span>
+          </button><Tags values={group.tags.slice(0, 3)} />
+            {group.regions.length > 0 && <p className="cs-row-region">{group.regions.join(' · ')}</p>}
+          </th>
+          <td><strong>{numbers.format(group.orders)}</strong><small>виконано / закрито {numbers.format(group.completed_orders)}</small>
+            {group.keycrm_orders > 0 && <small>KeyCRM · {numbers.format(group.keycrm_orders)}</small>}
+            {group.native_orders > 0 && <small>РПВ · {numbers.format(group.native_orders)}</small>}
+          </td>
+          <td><Quantity value={group.metrics.rpv_m3} />
+            {group.metrics.upg_billable_m3 != null && <small>UPG до розрахунку<br />{numbers.format(group.metrics.upg_billable_m3)} м³</small>}
+          </td>
+          <td><Quantity value={group.metrics.grease_m3} /></td>
+          <td><Quantity value={group.metrics.cleaning_m} /></td>
+          <td><Quantity value={group.metrics.washing_services} /></td>
+          {financialAccess && <>
+            <td><Currency value={group.metrics.crm_procurement_uah} />
+              {group.metrics.unknown_payment_orders > 0 && <small className="cs-attention">Оплати: потрібна звірка</small>}
+            </td>
+            <td>{group.native_orders > 0 ? <dl className="cs-inline-finance">
+              <div><dt>Нараховано</dt><dd><Currency value={group.metrics.native_accrued_uah} /></dd></div>
+              <div><dt>Сплачено</dt><dd><Currency value={group.metrics.native_paid_uah} /></dd></div>
+              <div><dt>Борг</dt><dd className={group.metrics.native_debt_uah ? 'cs-debt' : ''}><Currency value={group.metrics.native_debt_uah} /></dd></div>
+            </dl> : <span className="cs-unknown">Немає обліку РПВ</span>}
+              {group.metrics.missing_amount_orders > 0 && <small className="cs-attention">Суми для звірки: {group.metrics.missing_amount_orders}</small>}
+            </td>
+          </>}
+          <td>{group.last_work_day ? <time dateTime={group.last_work_day}>{formatDay(group.last_work_day)}</time> : <span className="cs-unknown">Ще немає</span>}
+            {group.metrics.missing_quantity_orders > 0 && <small className="cs-attention">Неповні обсяги: {group.metrics.missing_quantity_orders}</small>}
+            {group.metrics.unallocated_orders > 0 && <small className="cs-attention">Не розподілено: {group.metrics.unallocated_orders}</small>}
+          </td>
+        </tr>)}</tbody>
+      </table>
+    </div>
+    <div className="cs-mobile-roster">{groups.map(group => <article className="cs-contractor-card" key={group.contractor_key}>
+      <div className="cs-card-heading"><button type="button" className="cs-person-button" onClick={() => open(group)}>
+        <strong>{group.contractor}</strong><span>Картка та історія</span>
+      </button>{group.phone && <a className="cs-call" href={`tel:${group.phone}`} aria-label={`Зателефонувати ${group.contractor}`}><Phone size={18} /></a>}</div>
+      <Tags values={[...group.sources.map(source => sourceNames[source]), ...group.tags.slice(0, 3)]} />
+      {group.orders === 0 ? <p className="cs-no-work">Ще немає підтверджених робіт</p> : <>
+        <div className="cs-order-counts"><p><strong>{numbers.format(group.orders)}</strong> замовлень</p><p><strong>{numbers.format(group.completed_orders)}</strong> виконано / закрито</p></div>
+        <dl className="cs-known-volumes">
+          {group.metrics.rpv_m3 != null && <div><dt>РПВ · факт</dt><dd><Quantity value={group.metrics.rpv_m3} unit="м³" /></dd></div>}
+          {group.metrics.grease_m3 != null && <div><dt>Жировловлювачі</dt><dd><Quantity value={group.metrics.grease_m3} unit="м³" /></dd></div>}
+          {group.metrics.cleaning_m != null && <div><dt>Прочищення</dt><dd><Quantity value={group.metrics.cleaning_m} unit="пог. м" /></dd></div>}
+          {group.metrics.washing_services != null && <div><dt>Розмивання</dt><dd><Quantity value={group.metrics.washing_services} unit="послуг" /></dd></div>}
         </dl>
-      )}
-    </article>
-  );
+        {financialAccess && <div className="cs-card-finance-insight">
+          {group.metrics.native_debt_uah != null && group.metrics.native_debt_uah > 0 && <p><span>Борг РПВ</span><strong className="cs-debt"><Currency value={group.metrics.native_debt_uah} /></strong></p>}
+          {group.metrics.crm_procurement_uah != null && <p><span>Закупівля KeyCRM</span><strong><Currency value={group.metrics.crm_procurement_uah} /></strong></p>}
+          {group.metrics.unknown_payment_orders > 0 && <small>Оплати KeyCRM потребують звірки</small>}
+          {group.metrics.missing_amount_orders > 0 && <small className="cs-attention">Суми для звірки: {numbers.format(group.metrics.missing_amount_orders)}</small>}
+        </div>}
+        <details className="cs-card-breakdown"><summary>Усі показники<ChevronDown size={16} aria-hidden="true" /></summary><div>
+          <VolumeMetrics metrics={group.metrics} />
+          {group.metrics.upg_billable_m3 != null && <p className="cs-billable">UPG до розрахунку: <strong>{numbers.format(group.metrics.upg_billable_m3)} м³</strong></p>}
+          {financialAccess && <FinanceMetrics metrics={group.metrics} nativeOrders={group.native_orders} />}
+          <p className="cs-last-work">Остання виконана робота: {group.last_work_day ? <time dateTime={group.last_work_day}>{formatDay(group.last_work_day)}</time> : 'ще немає'}</p>
+          <DataNotes metrics={group.metrics} financialAccess={financialAccess} />
+        </div></details>
+      </>}
+    </article>)}</div>
+  </>;
+}
+
+function OrderCard({ job, financialAccess }: { job: ContractorOrder; financialAccess: boolean }) {
+  const isMention = job.evidence === 'comment';
+  const title = `${job.source === 'keycrm' ? 'KeyCRM' : 'РПВ'} № ${job.order_no}`;
+  return <article className="cs-order-card">
+    <header><div><h4>{job.contractor}</h4><p className="rpv-application-number">{title}</p></div>
+      <span className={`cs-status ${job.completed ? 'is-completed' : ''}`}>{job.source === 'rpv' ? normalizeStatus(job.status) : job.status}</span></header>
+    <p className="cs-order-place">{[job.network, job.azk_code && `АЗК ${job.azk_code}`].filter(Boolean).join(' · ') || 'Об’єкт не вказано'}</p>
+    {job.site && <p className="cs-order-address">{job.site}</p>}
+    {job.region && <p className="cs-location">{job.region}</p>}
+    <p className="cs-order-date">{job.day ? <><time dateTime={job.day}>{formatDay(job.day)}</time> · {job.date_basis}</> : 'Дата роботи не підтверджена'}</p>
+    {isMention ? <p className="cs-notice">Телефон згадано в коментарі. Призначення та виконання цим підрядником не підтверджені.</p>
+      : <div className="cs-order-highlights">
+        {job.rpv_confirmed_m3 != null && <p>РПВ · факт <strong>{numbers.format(job.rpv_confirmed_m3)} м³</strong></p>}
+        {job.upg_billable_m3 != null && <p>UPG до розрахунку <strong>{numbers.format(job.upg_billable_m3)} м³</strong></p>}
+        {financialAccess && job.payment_state === 'unknown' && <p className="cs-attention">Оплата підряднику: потрібна звірка</p>}
+        {financialAccess && job.payment_state === 'paid' && <p>Сплачено підряднику <strong><Currency value={job.native_paid_uah} /></strong></p>}
+        {financialAccess && job.payment_state === 'pending' && <p className="cs-attention">До сплати <strong>{job.native_accrued_uah == null || job.native_debt_uah == null ? 'суму не вказано' : <Currency value={job.native_debt_uah} />}</strong></p>}
+      </div>}
+    <details className="cs-order-details"><summary>Деталі замовлення<ChevronDown size={17} aria-hidden="true" /></summary>
+      <div className="cs-detail-body">
+        {!isMention && <>
+          <h5>Послуги</h5>
+          {job.quantity_unallocated && <p className="cs-notice">У замовленні кілька підрядників. Обсяги між ними ще не розподілені.</p>}
+          {job.services.length ? <ul className="cs-service-list">{job.services.map((line, index) => <li key={`${index}-${line.service}`}>
+            <span>{line.service}</span><strong>{line.qty == null ? 'Кількість не підтверджена' : <Quantity value={line.qty} unit={line.unit || ''} />}</strong>
+            {line.evidence && <small>{line.evidence}</small>}
+          </li>)}</ul> : <p className="cs-muted">Послуги не вказані.</p>}
+          {financialAccess && <><h5>Розрахунки за замовленням</h5>
+            {job.source === 'keycrm' ? <><dl className="cs-inline-finance"><div><dt>Закупівля з позицій CRM</dt><dd><Currency value={job.crm_procurement_uah} /></dd></div></dl>
+              <p className="cs-muted">Виплату підряднику потрібно звірити. Оплата замовником не підтверджує розрахунок із підрядником.</p></>
+              : <dl className="cs-inline-finance">
+                <div><dt>Нараховано</dt><dd><Currency value={job.native_accrued_uah} /></dd></div>
+                <div><dt>Сплачено</dt><dd><Currency value={job.native_paid_uah} /></dd></div>
+                <div><dt>Борг</dt><dd><Currency value={job.native_debt_uah} /></dd></div>
+              </dl>}
+          </>}
+        </>}
+        <nav className="cs-order-links" aria-label={`Переходи для ${title}`}>
+          {job.application_id && job.source === 'rpv' && <a className="cs-button" href={`?page=statistics&application=${encodeURIComponent(job.application_id)}`}>Відкрити заявку РПВ</a>}
+          {job.site_id && <a className="cs-button" href={`?page=objects&site=${encodeURIComponent(job.site_id)}`}>Паспорт об’єкта</a>}
+        </nav>
+        {job.source === 'keycrm' && !isMention && <p className="cs-muted">Історичні дані KeyCRM · перегляд замовлення</p>}
+      </div>
+    </details>
+  </article>;
+}
+
+function Profile({ group, financialAccess, back }: { group: ContractorGroup; financialAccess: boolean; back: () => void }) {
+  return <section className="cs-profile" aria-label={`Картка підрядника ${group.contractor}`}>
+    <button type="button" className="cs-button" onClick={back}><ChevronLeft size={17} aria-hidden="true" /> До всіх підрядників</button>
+    <div className="cs-profile-heading"><div className="cs-profile-avatar"><UsersRound size={25} aria-hidden="true" /></div>
+      <div><h3>{group.contractor}</h3>{group.phone ? <a className="cs-profile-phone" href={`tel:${group.phone}`}><Phone size={16} />{group.phone}</a> : <p className="cs-muted">Телефон не вказано</p>}</div>
+    </div>
+    <Tags values={[...group.sources.map(source => sourceNames[source]), ...group.tags]} />
+    {(group.regions.length > 0 || group.networks.length > 0) && <div className="cs-profile-geography">
+      {group.regions.length > 0 && <p><span>Регіони робіт</span>{group.regions.join(' · ')}</p>}
+      {group.networks.length > 0 && <p><span>Мережі</span>{group.networks.join(' · ')}</p>}
+    </div>}
+    <div className="cs-order-counts"><p><strong>{numbers.format(group.keycrm_orders)}</strong> KeyCRM</p><p><strong>{numbers.format(group.native_orders)}</strong> РПВ Контроль</p>
+      <p><strong>{numbers.format(group.completed_orders)}</strong> виконано / закрито</p></div>
+    <VolumeMetrics metrics={group.metrics} />
+    {group.metrics.upg_billable_m3 != null && <p className="cs-billable">UPG до розрахунку: <strong>{numbers.format(group.metrics.upg_billable_m3)} м³</strong>. Фактичний обсяг показано окремо.</p>}
+    {financialAccess && <FinanceMetrics metrics={group.metrics} nativeOrders={group.native_orders} />}
+    <p className="cs-last-work">Остання виконана робота: {group.last_work_day ? <time dateTime={group.last_work_day}>{formatDay(group.last_work_day)}</time> : 'ще немає'}</p>
+    <DataNotes metrics={group.metrics} financialAccess={financialAccess} />
+    {group.worker_id && <a className="cs-button cs-profile-link" href={`?page=contractors&record=${encodeURIComponent(group.worker_id)}`}>Профіль у РПВ Контроль</a>}
+  </section>;
 }
 
 export default function ContractorWorkHistory() {
-  const [draft, setDraft] = useState(emptyFilters);
-  const [filters, setFilters] = useState(emptyFilters);
-  const [view, setView] = useState<View>('groups');
-  const [selected, setSelected] = useState<Pick<Group, 'contractor' | 'contractor_key'> | null>(null);
+  const [search, setSearch] = useState('');
+  const [filters, setFilters] = useState<ContractorFilters>(emptyContractorFilters);
+  const [view, setView] = useState<ContractorView>('groups');
+  const [selected, setSelected] = useState<Pick<ContractorGroup, 'contractor_key' | 'contractor'> | null>(null);
   const [page, setPage] = useState(0);
   const [attempt, setAttempt] = useState(0);
+  const [options, setOptions] = useState<ContractorStatistics['options']>({ networks: [], regions: [], services: [] });
   const requestKey = JSON.stringify([filters, view, page, selected?.contractor_key, attempt]);
-  const [loaded, setLoaded] = useState<{ key: string; data: History } | null>(null);
+  const [loaded, setLoaded] = useState<{ key: string; data: ContractorStatistics } | null>(null);
   const history = loaded?.key === requestKey ? loaded.data : null;
-  const [error, setError] = useState('');
-  const [limited, setLimited] = useState(false);
+  const [failure, setFailure] = useState<{ key: string; message: string } | null>(null);
+  const [limitedKey, setLimitedKey] = useState('');
+  const [dateError, setDateError] = useState('');
+  const resultHeading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
-    const controller = new AbortController();
+    const query = search.trim();
+    if (query === filters.query) return;
+    const timer = window.setTimeout(() => {
+      setFilters(current => ({ ...current, query }));
+      setPage(0); setSelected(null); setView('groups');
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [search, filters.query]);
+
+  useEffect(() => {
+    if (filters.from && filters.to && filters.from > filters.to) {
+      setDateError('Дата «Від» має бути раніше дати «До».');
+      return;
+    }
+    setDateError('');
     setLoaded(null);
-    setError('');
-    setLimited(false);
+    setFailure(null);
+    setLimitedKey('');
+    const controller = new AbortController();
     async function load() {
-      const response = await supabase.rpc('rpv_contractor_statistics', {
-        p_from: filters.from || null,
-        p_to: filters.to || null,
-        p_query: filters.query,
-        p_page: page,
-        p_group: view === 'groups',
-        p_mentions: view === 'mentions',
-        p_contractor: selected?.contractor_key ?? null,
+      const response = await supabase.rpc('rpv_contractor_overview', {
+        p_from: filters.from || null, p_to: filters.to || null, p_query: filters.query,
+        p_page: page, p_view: view, p_contractor: selected?.contractor_key ?? null,
+        p_network: filters.network || null, p_region: filters.region || null, p_service: filters.service || null,
       }).abortSignal(controller.signal);
       if (controller.signal.aborted) return;
       if (response.error) {
-        setError(response.error.code === '42501' ? 'У вашої ролі немає доступу до історії підрядників.' : 'Не вдалося завантажити історію підрядників.');
+        setFailure({ key: requestKey, message: response.error.code === '42501'
+          ? 'У вашої ролі немає доступу до статистики підрядників.'
+          : 'Не вдалося завантажити статистику підрядників.' });
       } else if (response.data?.limited) {
-        setLimited(true);
-      } else if (Array.isArray(response.data?.rows) && response.data.page_size > 0) {
-        setLoaded({ key: requestKey, data: response.data as History });
+        setLimitedKey(requestKey);
+      } else if (Array.isArray(response.data?.rows) && response.data.page_size > 0 && response.data.summary && Array.isArray(response.data.options?.networks) && Array.isArray(response.data.options?.regions) && Array.isArray(response.data.options?.services)) {
+        const data = response.data as ContractorStatistics;
+        setLoaded({ key: requestKey, data });
+        setOptions(data.options);
       } else {
-        setError('Сервер повернув неповні дані історії.');
+        setFailure({ key: requestKey, message: 'Сервер повернув неповні дані статистики.' });
       }
     }
     load().catch(() => {
-      if (!controller.signal.aborted) setError('Не вдалося завантажити історію підрядників.');
+      if (!controller.signal.aborted) setFailure({ key: requestKey, message: 'Не вдалося завантажити статистику підрядників.' });
     });
     return () => controller.abort();
   }, [filters, page, requestKey, view, selected]);
 
-  function apply(event: FormEvent) {
-    event.preventDefault();
+  function filter<K extends keyof ContractorFilters>(key: K, value: ContractorFilters[K]) {
+    setFilters(current => ({ ...current, [key]: value }));
     setPage(0);
-    setFilters({ ...draft, query: draft.query.trim() });
-    if (draft.query.trim() !== filters.query) setSelected(null);
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (search.trim() !== filters.query) {
+      setFilters(current => ({ ...current, query: search.trim() }));
+      setSelected(null); setView('groups');
+    }
+    setPage(0);
+  }
+
+  function showGroups() { setSelected(null); setView('groups'); setPage(0); }
+  function selectGroup(group: ContractorGroup) {
+    setSelected({ contractor_key: group.contractor_key, contractor: group.contractor });
+    setView('orders'); setPage(0);
+  }
+
+  function changePage(next: number) {
+    setPage(next);
+    resultHeading.current?.focus({ preventScroll: true });
+    resultHeading.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   const period = filters.from && filters.to ? `${formatDay(filters.from)} – ${formatDay(filters.to)}`
-    : filters.from ? `Від ${formatDay(filters.from)}`
-    : filters.to ? `До ${formatDay(filters.to)}` : 'Усі періоди';
-  const count = !history ? 0 : view === 'groups' ? history.total_contractors :
-    view === 'mentions' ? history.mention_links : history.total_assignments;
-  const pages = history ? Math.ceil(count / history.page_size) : 0;
-  const switchView = (next: View) => {
-    setView(next); setSelected(null); setPage(0);
-  };
+    : filters.from ? `Від ${formatDay(filters.from)}` : filters.to ? `До ${formatDay(filters.to)}` : 'Усі періоди';
+  const pages = history ? Math.ceil(history.total_rows / history.page_size) : 0;
+  const error = failure?.key === requestKey ? failure.message : '';
+  const hasFilters = search || Object.values(filters).some(Boolean);
+  const selectedOptions = (values: string[], selectedValue: string) => selectedValue && !values.includes(selectedValue) ? [selectedValue, ...values] : values;
 
-  return (
-    <section className="mx-auto grid w-full max-w-5xl gap-4" aria-labelledby="crm-work-title">
-      <header>
-        <h2 id="crm-work-title" className="text-xl font-semibold text-white">Історія робіт підрядників</h2>
-
-      </header>
-      <nav aria-label="Вигляд історії" className="flex flex-wrap gap-2">
-        {([['groups','За підрядниками'], ['orders','Призначені заявки'], ['mentions','Згадки в коментарях']] as const).map(([mode, label]) => (
-          <button key={mode} type="button" aria-pressed={view === mode} onClick={() => switchView(mode)}
-            className={buttonStyle + (view === mode ? ' border-sky-500 bg-sky-950 text-white' : '')}>{label}</button>
-        ))}
-      </nav>
-      {selected && <div className="flex flex-wrap items-center justify-between gap-2 text-sky-200">
-        <strong>{selected.contractor}</strong><button className={buttonStyle} onClick={() => switchView('groups')}>До підрядників</button>
-      </div>}
-      <form onSubmit={apply} className="grid min-w-0 grid-cols-1 gap-3 rounded-xl border border-slate-700 bg-[#101e2f] p-4 sm:grid-cols-2 lg:grid-cols-4">
-        <label className="grid min-w-0 gap-1 text-sm text-slate-300 lg:col-span-2">Підрядник
-          <input type="search" maxLength={80} className={inputStyle} value={draft.query}
-            placeholder="Ім’я, тег або цифри телефону" onChange={e => setDraft({ ...draft, query: e.target.value })} />
-        </label>
-        <label className="grid min-w-0 gap-1 text-sm text-slate-300">Від
-          <input type="date" className={inputStyle} value={draft.from} max={draft.to || undefined}
-            onChange={e => setDraft({ ...draft, from: e.target.value })} />
-        </label>
-        <label className="grid min-w-0 gap-1 text-sm text-slate-300">До
-          <input type="date" className={inputStyle} value={draft.to} min={draft.from || undefined}
-            onChange={e => setDraft({ ...draft, to: e.target.value })} />
-        </label>
-        <div className="flex flex-wrap gap-2 sm:col-span-2 lg:col-span-4">
-          <button type="submit" className="min-h-11 rounded-lg bg-sky-800 px-4 text-sm font-semibold text-white">Показати</button>
-          {(draft.query || draft.from || draft.to || filters.query || filters.from || filters.to) && (
-            <button type="button" className={buttonStyle} onClick={() => {
-              setDraft(emptyFilters); setFilters(emptyFilters); setPage(0);
-            }}>Скинути</button>
-          )}
+  return <section className="contractor-statistics" aria-labelledby="contractor-statistics-title">
+    <header className="cs-heading"><div><h2 id="contractor-statistics-title">Підрядники</h2><p>Роботи, обсяги та розрахунки з KeyCRM і РПВ Контроль</p></div>
+      <button type="button" className="cs-button" aria-label="Оновити статистику підрядників" onClick={() => setAttempt(value => value + 1)}><RefreshCw size={16} aria-hidden="true" /><span>Оновити</span></button>
+    </header>
+    <form className="cs-filters" onSubmit={submit}>
+      <label className="cs-search"><span>Знайти підрядника</span><div><Search size={18} aria-hidden="true" />
+        <input type="search" maxLength={80} value={search} placeholder="Ім’я, телефон, місто або тег" onChange={event => setSearch(event.target.value)} />
+      </div></label>
+      <button type="button" className="cs-button cs-mobile-refresh" aria-label="Оновити статистику підрядників" onClick={() => setAttempt(value => value + 1)}><RefreshCw size={17} aria-hidden="true" /></button>
+      <details className="cs-advanced-filters">
+        <summary>Фільтри{[filters.from, filters.to, filters.network, filters.region, filters.service].some(Boolean) && <span className="cs-filter-count">{[filters.from, filters.to, filters.network, filters.region, filters.service].filter(Boolean).length}</span>}<ChevronDown size={17} aria-hidden="true" /></summary>
+        <div className="cs-filter-fields">
+          <label><span>Від</span><input type="date" value={filters.from} max={filters.to || undefined} onChange={event => filter('from', event.target.value)} /></label>
+          <label><span>До</span><input type="date" value={filters.to} min={filters.from || undefined} onChange={event => filter('to', event.target.value)} /></label>
+          <label><span>Мережа</span><select value={filters.network} onChange={event => filter('network', event.target.value)}>
+            <option value="">Усі мережі</option>{selectedOptions(options.networks, filters.network).map(network => <option key={network} value={network}>{network}</option>)}
+          </select></label>
+          <label><span>Регіон робіт</span><select value={filters.region} onChange={event => filter('region', event.target.value)}>
+            <option value="">Усі регіони</option>{selectedOptions(options.regions, filters.region).map(region => <option key={region} value={region}>{region}</option>)}
+          </select></label>
+          <label><span>Послуга</span><select value={filters.service} onChange={event => filter('service', event.target.value)}>
+            <option value="">Усі послуги</option>{selectedOptions(options.services, filters.service).map(service => <option key={service} value={service}>{serviceNames[service] || service}</option>)}
+          </select></label>
+          <div className="cs-filter-actions"><button type="submit" className="cs-button cs-primary">Показати</button>
+            {hasFilters && <button type="button" className="cs-button" onClick={() => { setSearch(''); setFilters(emptyContractorFilters); setPage(0); }}>Скинути фільтри</button>}
+          </div>
         </div>
-      </form>
-      {error ? <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-rose-200">{error}
-        <button className={buttonStyle} onClick={() => setAttempt(attempt + 1)}>Повторити</button>
-      </div> : limited ? <p role="status">Денний ліміт переглядів історії вичерпано.</p>
-      : !history ? <p role="status" className="flex items-center gap-2 text-sm text-slate-300"><Loader2 size={16} className="animate-spin"/> Завантажуємо історію…</p>
-      : <>
-        <p className="text-sm font-medium text-sky-200">{[period, filters.query].filter(Boolean).join(' · ')}</p>
-        {view !== 'mentions' && <dl className="grid grid-cols-3 gap-2">
-          {([['Підрядники', history.total_contractors], ['Заявки', history.total_orders], ['Виконані або закриті', history.completed_orders]] as const).map(([label, value]) => (
-            <div key={label} className="rounded-xl border border-slate-700 bg-[#132236] p-2.5 sm:p-4">
-              <dt className="text-xs text-slate-300 sm:text-sm">{label}</dt>
-              <dd className="mt-2 text-xl font-semibold tabular-nums text-white">{numbers.format(value)}</dd>
-            </div>
-          ))}
-        </dl>}
-        {view !== 'mentions' && !selected && !filters.query && history.unassigned_orders > 0 && (
-          <p className="text-sm text-slate-300">Без підтвердженого підрядника за цей період — {numbers.format(history.unassigned_orders)} із {numbers.format(history.total_included_orders)} заявок KeyCRM.</p>
-        )}
-        {view === 'groups' ? <>
-          <h2 className="text-base font-semibold text-slate-100">Підрядники з призначеними заявками</h2>
-          {history.rows.length ? <div className="grid min-w-0 gap-2 lg:grid-cols-2">
-            {(history.rows as Group[]).map(group => <button type="button" key={group.contractor_key}
-              onClick={() => { setSelected({ contractor: group.contractor, contractor_key: group.contractor_key }); setView('orders'); setPage(0); }}
-              className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-slate-700 bg-[#132236] p-4 text-left hover:border-sky-500">
-              <span className="min-w-0"><strong className="block break-words text-base text-white">{group.contractor}</strong>
-                <span className="mt-1 block text-sm text-slate-300">Призначено {numbers.format(group.orders)} · Виконано або закрито {numbers.format(group.completed_orders)}</span></span>
-              <ChevronRight aria-hidden="true" className="shrink-0 text-sky-300" size={18}/>
-            </button>)}
-          </div> : <p role="status" className="text-sm text-slate-300">За цими умовами підрядників немає.</p>}
-        </> : <>
-          <h2 className="text-base font-semibold text-slate-100">{view === 'mentions'
-            ? `Згадки · ${numbers.format(history.mention_links)} у ${numbers.format(history.mentioned_orders)} заявках`
-            : `Призначення · ${numbers.format(history.total_assignments)}`}</h2>
-          {history.rows.length ? <div className="grid min-w-0 gap-3 lg:grid-cols-2">
-            {(history.rows as Assignment[]).map(job => <AssignmentCard key={job.order_no + '|' + job.contractor_key} job={job}/>)}
-          </div> : <p role="status" className="text-sm text-slate-300">{view === 'mentions' ? 'За цими умовами згадок немає.' : 'За цими умовами призначень немає.'}</p>}
-        </>}
-        {pages > 1 && <nav aria-label="Сторінки історії" className="flex flex-wrap items-center justify-between gap-2">
-          <button className={buttonStyle} disabled={page === 0} onClick={() => setPage(page - 1)}><ChevronLeft size={16} /> Назад</button>
-          <span className="text-sm text-slate-300">Сторінка {page + 1} із {pages}</span>
-          <button className={buttonStyle} disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>Далі <ChevronRight size={16} /></button>
-        </nav>}
-      </>}
-    </section>
-  );
+      </details>
+      {[filters.from, filters.to, filters.network, filters.region, filters.service].some(Boolean) && <p className="cs-applied-filters">{[period, filters.network, filters.region, filters.service && (serviceNames[filters.service] || filters.service)].filter(Boolean).join(' · ')}</p>}
+    </form>
+    <nav className="cs-views" aria-label="Вигляд статистики підрядників">
+      {([['groups', 'Усі підрядники'], ['orders', 'Призначені замовлення'], ['mentions', 'Згадки в коментарях']] as const).map(([mode, label]) =>
+        <button key={mode} type="button" className={`cs-button ${view === mode ? 'is-selected' : ''}`} aria-pressed={view === mode}
+          onClick={() => { setView(mode); setPage(0); if (mode === 'groups') setSelected(null); }}><span className="cs-tab-wide">{label}</span><span className="cs-tab-short">{mode === 'groups' ? 'Підрядники' : mode === 'orders' ? 'Замовлення' : 'Згадки'}</span></button>)}
+    </nav>
+    {dateError ? <p className="cs-error" role="alert">{dateError}</p>
+      : error ? <div className="cs-error" role="alert"><p>{error}</p><button className="cs-button" type="button" onClick={() => setAttempt(value => value + 1)}>Повторити</button></div>
+        : limitedKey === requestKey ? <p className="cs-notice" role="status">Денний ліміт переглядів для вашої ролі вичерпано.</p>
+          : !history ? <div className="cs-loading" role="status"><Loader2 size={20} className="animate-spin" aria-hidden="true" /> Завантажуємо статистику…</div>
+            : <>
+              {selected && history.profile && <Profile group={history.profile} financialAccess={history.financial_access} back={showGroups} />}
+              {selected && !history.profile && <div className="cs-notice"><p>Підрядника не знайдено.</p><button type="button" className="cs-button" onClick={showGroups}>До всіх підрядників</button></div>}
+              {!selected && view !== 'mentions' && <>
+                <dl className="cs-summary">
+                  <div><dt>Підрядники</dt><dd>{numbers.format(history.total_contractors)}</dd><small>у вибірці</small></div>
+                  <div><dt>Замовлення</dt><dd>{numbers.format(history.total_orders)}</dd><small>{numbers.format(history.completed_orders)} виконано / закрито</small></div>
+                  <div><dt>РПВ · фактичний обсяг</dt><dd><Quantity value={history.summary.rpv_m3} unit="м³" /></dd><small>підтверджені роботи</small></div>
+                  {history.financial_access ? <div><dt>Борг РПВ за вибіркою</dt><dd className={history.summary.native_debt_uah ? 'cs-debt' : ''}><Currency value={history.summary.native_debt_uah} /></dd><small>{history.summary.missing_amount_orders > 0 ? `Суми для звірки: ${numbers.format(history.summary.missing_amount_orders)}. ` : ''}Історичні оплати CRM потребують звірки</small></div>
+                    : <div><dt>Прочищення</dt><dd><Quantity value={history.summary.cleaning_m} unit="пог. м" /></dd><small>підтверджені роботи</small></div>}
+                </dl>
+                <details className="cs-summary-details"><summary>Усі обсяги та розрахунки<ChevronDown size={17} aria-hidden="true" /></summary><div>
+                  <VolumeMetrics metrics={history.summary} />
+                  {history.summary.upg_billable_m3 != null && <p className="cs-billable">UPG до розрахунку: <strong>{numbers.format(history.summary.upg_billable_m3)} м³</strong></p>}
+                  {history.financial_access && <FinanceMetrics metrics={history.summary} />}
+                  <DataNotes metrics={history.summary} financialAccess={history.financial_access} />
+                </div></details>
+              </>}
+              {view === 'mentions' && <p className="cs-notice">Згадки допомагають знайти зв’язок із замовленням. Вони не додають виконані роботи, обсяги або розрахунки до статистики підрядника.</p>}
+              <div className="cs-results-heading"><h3 ref={resultHeading} tabIndex={-1}>
+                {view === 'groups' ? `Усі підрядники · ${numbers.format(history.total_rows)}`
+                  : view === 'mentions' ? `Згадки · ${numbers.format(history.mention_links)}`
+                    : `Історія замовлень · ${numbers.format(history.total_rows)}`}
+              </h3>{pages > 1 && <span>Сторінка {page + 1} із {pages}</span>}</div>
+              {history.rows.length ? view === 'groups'
+                ? <ContractorRoster groups={history.rows as ContractorGroup[]} financialAccess={history.financial_access} open={selectGroup} />
+                : <div className="cs-order-list">{(history.rows as ContractorOrder[]).map(job => <OrderCard key={`${job.order_key}|${job.contractor_key}`} job={job} financialAccess={history.financial_access} />)}</div>
+                : <div className="cs-empty" role="status"><UsersRound size={28} aria-hidden="true" /><p>{view === 'groups' ? 'За цими умовами підрядників немає.' : view === 'mentions' ? 'За цими умовами згадок немає.' : 'За цими умовами підтверджених замовлень немає.'}</p>
+                  {hasFilters && <p>Спробуйте інший період або скиньте фільтри.</p>}</div>}
+              {pages > 1 && <nav className="cs-pagination" aria-label="Сторінки статистики підрядників">
+                <button type="button" className="cs-button" disabled={page === 0} onClick={() => changePage(page - 1)}><ChevronLeft size={17} aria-hidden="true" />Назад</button>
+                <span>{page + 1} / {pages}</span>
+                <button type="button" className="cs-button" disabled={page + 1 >= pages} onClick={() => changePage(page + 1)}>Далі<ChevronRight size={17} aria-hidden="true" /></button>
+              </nav>}
+              <footer className="cs-footnotes">
+                <p>Обсяги — за підтвердженими виконаними роботами. «—» означає відсутність підтверджених даних. Розрахунковий мінімум UPG показано окремо від фактичних кубів.</p>
+                {history.financial_access && <p>Закупівля KeyCRM — сума відомих цін у позиціях замовлень. Виплати та борг РПВ — підтверджені записи за вибраними замовленнями; історичний борг KeyCRM до звірки не визначений.</p>}
+                {!selected && !filters.query && history.unassigned_orders > 0 && <p>Без підтвердженого підрядника у вибірці: <strong>{numbers.format(history.unassigned_orders)}</strong> із {numbers.format(history.total_included_orders)} замовлень. Їх не додано до показників конкретних виконавців.</p>}
+              </footer>
+            </>}
+  </section>;
 }
