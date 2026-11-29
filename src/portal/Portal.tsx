@@ -566,6 +566,31 @@ function ContractorPortal() {
   const [resultApp,setResultApp]=useState<Application|null>(null);
   const [view,setView]=useState("active");
   const [sent,setSent]=useState(false);
+  const [revision, setRevision] = useState(0);
+  const [balance, setBalance] = useState<{earned:number; paid:number; pending:number} | null>(null);
+  const [financeError, setFinanceError] = useState(false);
+  useEffect(() => {
+    let active = true;
+    async function loadBalance() {
+      const seen = new Set<string>();
+      let earned = 0, paid = 0, pending = 0;
+      for (let page = 0; active; page++) {
+        const result = await portal<{applications: Application[]; more:boolean}>("contractor.dashboard", {page, view:"payments"});
+        for (const job of result.applications) {
+          if (seen.has(job.id)) continue;
+          seen.add(job.id);
+          const amount = Number(job.payout_amount);
+          if (!(amount > 0)) { pending++; continue; }
+          earned += amount;
+          if (job.payout_status === "paid") paid += amount;
+        }
+        if (!result.more) break;
+      }
+      if (active) { setBalance({earned,paid,pending}); setFinanceError(false); }
+    }
+    loadBalance().catch(() => { if (active) {setBalance(null); setFinanceError(true);} });
+    return () => { active = false; };
+  }, [revision]);
   const refresh = () => {
     setBusy(true);
     setError("");
@@ -613,10 +638,10 @@ function ContractorPortal() {
       <div className="rpv-heading">
         <div>
           <p className="rpv-eyebrow">ГІДРА СЕРВІС · ПІДРЯДНИК</p>
-          <h1>Мої заявки</h1>
-          <p>Ваші призначення, етапи роботи та здача актів.</p>
+          <h1>Кабінет підрядника</h1>
+
         </div>
-        <button disabled={busy} onClick={refresh}>
+        <button disabled={busy} aria-label="Оновити кабінет" onClick={() => {setRevision(v => v+1); void refresh();}}>
           <RefreshCw size={17} />
           Оновити
         </button>
@@ -626,6 +651,19 @@ function ContractorPortal() {
           {error}
         </p>
       )}
+      <section className="rpv-card" style={{padding:16, marginBottom:16}} aria-label="Мої кошти">
+        <h2>Мої кошти</h2><p className="rpv-hint">За весь час</p>
+        <div style={{display:"grid", gridTemplateColumns:"repeat(2,minmax(0,1fr))", gap:8}}>
+          {([["Нараховано",balance?.earned,"#e9f3ff"],["Виплачено",balance?.paid,"#e8f6ed"]] as const).map(([label,amount,background]) => (
+            <div key={label} style={{background,borderRadius:12,padding:12}}>{label}
+              <strong style={{display:"block",fontSize:"clamp(18px,5vw,26px)",overflowWrap:"anywhere"}}>{amount === undefined ? "—" : amount.toLocaleString("uk-UA")+" ₴"}</strong>
+            </div>
+          ))}
+        </div>
+        {balance && <p>До виплати <strong>{(balance.earned-balance.paid).toLocaleString("uk-UA")} ₴</strong></p>}
+        {!!balance?.pending && <p>Сума уточнюється для заявок: {balance.pending}</p>}
+        {!balance && <p role="status">{financeError ? "Не вдалося завантажити суми. Оновіть кабінет." : "Завантажуємо суми…"}</p>}
+      </section>
       <nav className="rpv-tabs">{[["active","Мої заявки"],["history","Історія робіт"],["payments","Мої виплати"]].map(([id,label])=><button key={id} className={view===id?"active":""} onClick={()=>{setView(id);setPage(0);}}>{label}</button>)}</nav>
       {sent&&<p role="status">Результат передано офісу на перевірку.</p>}
       {resultApp&&<ServiceResult app={resultApp} onClose={()=>setResultApp(null)} onDone={()=>{setResultApp(null);setSent(true);void refresh();}}/>}
@@ -678,7 +716,7 @@ function ContractorPortal() {
         ))}
       </div>
       {!apps.length && !busy && (
-        <div className="rpv-card rpv-empty">Призначених заявок поки немає.</div>
+        <div className="rpv-card rpv-empty">{view === "active" ? "Призначених заявок поки немає." : view === "history" ? "Завершених робіт поки немає." : "Нарахувань поки немає."}</div>
       )}
       <Pager page={page} more={more} change={setPage} />
     </>
