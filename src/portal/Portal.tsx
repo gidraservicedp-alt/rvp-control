@@ -531,18 +531,15 @@ function ActList({
 function ApplicationCard({
   app,
   children,
+  compact = false,
 }: {
+  compact?: boolean;
   app: Application;
   children?: React.ReactNode;
 }) {
-  return (
-    <article className="rpv-job">
-      <div className="rpv-job-top">
-        <strong><bdi className="rpv-application-number">{app.application_number}</bdi></strong>
-        <span>{app.awaiting_act ? "Результат на перевірці" : app.has_problem ? "Потребує уваги" : app.arrived_at && app.status!=="completed" ? "На об’єкті" : statusLabel(app.status)}</span>
-      </div>
-      <h3>{app.title}</h3>
-      <p className="rpv-job-volume">{formatWorkVolume(app.actual_volume)}</p>
+  const details = (
+    <>
+      {compact && <p><bdi className="rpv-application-number">{app.application_number}</bdi></p>}
       <p>{app.address}</p>
       <p className="rpv-job-description">{app.description}</p>
       {app.deadline_at && (
@@ -554,6 +551,27 @@ function ApplicationCard({
         </small>
       )}
       {children}
+    </>
+  );
+  const status = <span>{app.awaiting_act ? "Результат на перевірці" : app.has_problem ? "Потребує уваги" : app.arrived_at && app.status!=="completed" ? "На об’єкті" : statusLabel(app.status)}</span>;
+  if (compact) return (
+    <details className="rpv-job" style={{padding:0, alignSelf:"start"}}>
+      <summary style={{padding:"12px 16px", cursor:"pointer", overflowWrap:"anywhere"}}>
+        <strong>{app.title || app.application_number}</strong>
+        <span style={{display:"block", marginTop:4, fontSize:14}}>{status} · {formatWorkVolume(app.actual_volume)}</span>
+      </summary>
+      <div style={{padding:"4px 16px 16px", borderTop:"1px solid #dbe6f0"}}>{details}</div>
+    </details>
+  );
+  return (
+    <article className="rpv-job">
+      <div className="rpv-job-top">
+        <strong><bdi className="rpv-application-number">{app.application_number}</bdi></strong>
+        {status}
+      </div>
+      <h3>{app.title}</h3>
+      <p className="rpv-job-volume">{formatWorkVolume(app.actual_volume)}</p>
+      {details}
     </article>
   );
 }
@@ -669,7 +687,7 @@ function ContractorPortal() {
       {resultApp&&<ServiceResult app={resultApp} onClose={()=>setResultApp(null)} onDone={()=>{setResultApp(null);setSent(true);void refresh();}}/>}
       <div className="rpv-job-grid">
         {apps.map((a) => (
-          <ApplicationCard key={a.id} app={a}>
+          <ApplicationCard key={a.id} app={a} compact>
             <p className="rpv-hint">Етап: {a.awaiting_act?"Акт на перевірці":a.arrived_at?"На об’єкті":statusLabel(a.contractor_stage)}</p>
             {a.review_reason&&<p className="rpv-error">Повернуто на уточнення: {a.review_reason}</p>}
             {a.has_problem&&<p className="rpv-error">{a.problem_comment}</p>}
