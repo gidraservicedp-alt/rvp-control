@@ -71,6 +71,7 @@ export const pageLabel = (id: PageId) =>
 export type WorkspaceRoute = {
   page: PageId;
   application?: string;
+  archiveOrder?: string;
   site?: string;
   record?: string;
   network?: string;
@@ -89,6 +90,7 @@ export function readRoute(search: string): WorkspaceRoute {
   return {
     page: (pageIds.has(raw) ? raw : "today") as PageId,
     application: p.get("application") || undefined,
+    archiveOrder: p.get("archiveOrder") || undefined,
     site: p.get("site") || undefined,
     record: p.get("record") || undefined,
     network: p.get("network") || undefined,
@@ -98,7 +100,7 @@ export function readRoute(search: string): WorkspaceRoute {
 }
 export function routeSearch(route: WorkspaceRoute): string {
   const p = new URLSearchParams({ page: route.page });
-  for (const key of ["application", "site", "record", "network", "region", "month"] as const)
+  for (const key of ["application", "archiveOrder", "site", "record", "network", "region", "month"] as const)
     if (route[key]) p.set(key, route[key]!);
   return `?${p}`;
 }
