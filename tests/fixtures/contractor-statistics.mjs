@@ -7,7 +7,17 @@ export const id = n => `91000000-0000-0000-0000-${String(n).padStart(12, '0')}`;
 export const phone = n => `+38099${String(n).padStart(7, '0')}`;
 export const actors = { owner: id(900), admin: id(901), dispatcher: id(902), revoked: id(903), viewer: id(904), outsider: id(905) };
 
-export async function createContractorDb() {
+export async function snapshotContractorData(db) {
+  return (await db.query(`select jsonb_build_object(
+    'applications',(select jsonb_agg(to_jsonb(a) order by id) from applications a),
+    'history',(select jsonb_agg(to_jsonb(h) order by kind,source_key) from rpv_keycrm_history h),
+    'contractors',(select jsonb_agg(to_jsonb(c) order by id) from contractors c),
+    'cards',(select jsonb_agg(to_jsonb(c) order by id) from rpv_supplier_archive_cards c),
+    'labels',(select jsonb_agg(to_jsonb(l) order by phone) from rpv_supplier_profile_labels l),
+    'reviews',(select jsonb_agg(to_jsonb(r) order by source_key) from rpv_keycrm_owner_review_20261127 r)) data`)).rows[0].data;
+}
+
+export async function createContractorDb({evidence=true}={}) {
   const db = new PGlite();
   try {
   await db.exec(`
@@ -33,9 +43,10 @@ export async function createContractorDb() {
     create function public.rpv_archive_phone(raw text) returns text language sql immutable strict set search_path='' as $$
       select case when d ~ '^380[0-9]{9}$' then '+'||d when d ~ '^0[0-9]{9}$' then '+38'||d end
       from (select regexp_replace(raw,'[^0-9]','','g') d)t $$;
-    create view rpv_supplier_archived_jobs as select order_no, rpv_archive_phone(supplier_phone) phone,
+    create view rpv_supplier_archived_jobs with (security_invoker=true) as select order_no, rpv_archive_phone(supplier_phone) phone,
       bool_or(evidence='order_item') assigned from rpv_keycrm_contractor_visits
       where rpv_archive_phone(supplier_phone) is not null group by order_no, rpv_archive_phone(supplier_phone);
+    grant select on public.rpv_supplier_archived_jobs to service_role;
     create view rpv_keycrm_included_orders as select * from rpv_keycrm_history
       where kind='order' and replace(upper(trim(coalesce(status,''))),'Ё','Е')
         not in ('ОТМЕНЕН','ОТМЕНЕНО','СКАСОВАНО','CANCELLED','CANCELED');
@@ -105,7 +116,8 @@ export async function createContractorDb() {
   await order(102,{day:'2026-01-03',network:'WOG',site:id(502),services:[
     ['Жир · відкачування й очищення','м³',5,'первинний акт'],['Прочищення','пог. м',12.5,'первинний акт'],['Жир · розмивання','послуга',2,'первинний акт']]});
   await visit(102,1); await item(102,1,5,100,{name:'Жир',unit:'м³'}); await item(102,1,12.5,20,{name:'Прочищення',unit:'пог. м'}); await item(102,1,2,50,{name:'Розмивання',unit:'послуга'});
-  await order(103,{day:'2026-01-04',actual:99,services:[['РПВ','м³',99,'первинний акт']]}); await visit(103,2,'comment');
+  await order(103,{day:'2026-01-04',actual:99,services:[['РПВ','м³',99,'первинний акт']],
+    extra:{'Комментарий менеджера':'Виконавець Бета: +380 (99) 000-00-02. РПВ 99 м³.'}}); await visit(103,2,'comment');
   await order(104,{day:'2026-01-05',status:' отменён ',actual:80,services:[['РПВ','м³',80,'первинний акт']]}); await visit(104,3); await item(104,3,80,100);
   await order(105,{day:'2026-01-06',actual:20,services:[['РПВ','м³',20,'первинний акт']]}); await visit(105,1); await visit(105,2); await item(105,1,1,100); await item(105,2,1,200);
   await order(106,{day:'2026-01-07',network:'WOG',site:id(502),services:[
@@ -128,6 +140,14 @@ export async function createContractorDb() {
   const migration = await fs.readFile(new URL('../../supabase/migrations/20261129070808_contractor_overview.sql', import.meta.url),'utf8');
   if(!migration.trim()) throw new Error('Contractor overview migration has not been written yet');
   await db.exec(migration);
+  const beforeEvidence=await snapshotContractorData(db);
+  if(evidence) {
+    for(const name of ['20261129075920_contractor_comment_evidence.sql','20261129080351_contractor_note_context_guards.sql']) {
+      const correction=await fs.readFile(new URL(`../../supabase/migrations/${name}`, import.meta.url),'utf8');
+      if(!correction.trim()) throw new Error(`Contractor migration has not been written yet: ${name}`);
+      await db.exec(correction);
+    }
+  }
 
   async function report(filters={},actor=actors.owner,role='authenticated') {
     await db.exec('reset role');
@@ -140,7 +160,11 @@ export async function createContractorDb() {
       ])).rows[0].result;
     } finally { await db.exec('reset role'); }
   }
-  return {db,report,order,visit,item,app};
+  async function card(no,text) {
+    await db.query(`insert into rpv_keycrm_history(kind,source_key,order_no,source_data)
+      values('card',$1,$2,$3)`,[`card-${no}`,String(no),JSON.stringify({'Текст карточки при просмотре':text})]);
+  }
+  return {db,report,order,visit,item,app,card,beforeEvidence};
   } catch (error) {
     await db.close();
     throw error;
