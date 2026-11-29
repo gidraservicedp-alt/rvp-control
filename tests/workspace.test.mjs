@@ -115,9 +115,10 @@ test("Object context and open application survive URL round trip; unknown pages 
     record: undefined,
     region: undefined,
     month: undefined,
+    stats: undefined,
   });
   const report = { page:'rpv-reports', network:'WOG', region:'UA12', month:'2026-10', site:'s-1' };
-  assert.deepEqual(readRoute(routeSearch(report)),{...report,application:undefined,archiveOrder:undefined,record:undefined});
+  assert.deepEqual(readRoute(routeSearch(report)),{...report,application:undefined,archiveOrder:undefined,record:undefined,stats:undefined});
   assert.equal(readRoute("?page=unknown").page, "today");
   const ids = navigationGroups.flatMap((g) => g.items.map((i) => i.id));
   assert.equal(new Set(ids).size, ids.length);
@@ -141,4 +142,18 @@ test('direct archive links retain exact source keys and coexist with native appl
   assert.equal(route.site, 'synthetic-site');
   assert.deepEqual(readRoute(routeSearch(route)), route);
   assert.equal(readRoute('?page=contractors&archiveOrder=').archiveOrder, undefined);
+});
+
+test('statistics tab survives deep links and browser route round trips; unsupported tab values are dropped', () => {
+  for (const stats of ['contractors', 'rpv']) {
+    const route = readRoute(`?page=statistics&stats=${stats}&archiveOrder=TEST-0042`);
+    assert.equal(route.stats, stats);
+    assert.equal(route.archiveOrder, 'TEST-0042');
+    assert.deepEqual(readRoute(routeSearch(route)), route);
+  }
+  for (const invalid of ['', 'unknown', 'RPV']) {
+    const route = readRoute(`?page=statistics&stats=${invalid}`);
+    assert.equal(route.stats, undefined);
+    assert.ok(!new URLSearchParams(routeSearch(route)).has('stats'));
+  }
 });
