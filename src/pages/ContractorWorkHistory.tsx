@@ -202,7 +202,7 @@ function OrderCard({ job, financialAccess }: { job: ContractorOrder; financialAc
     <details className="cs-order-details"><summary>Деталі замовлення<ChevronDown size={17} aria-hidden="true" /></summary>
       <div className="cs-detail-body">
         {!isMention && <>
-          {job.volume_note && (basis === 'comment' || job.volume_review) && <blockquote className="cs-volume-note"><span>Запис у заявці / коментарі</span><p>{job.volume_note}</p></blockquote>}
+          {job.volume_note && (basis === 'comment' || job.volume_review) && <blockquote className="cs-volume-note"><span>Обсяг, розпізнаний у заявці / коментарі</span><p>{job.volume_note}</p></blockquote>}
           <h5>Послуги та кількості з джерел</h5>
           {job.quantity_unallocated && <p className="cs-notice">У замовленні кілька підрядників. Обсяги між ними ще не розподілені.</p>}
           {job.services.length ? <ul className="cs-service-list">{job.services.map((line, index) => <li key={`${index}-${line.service}`}>
