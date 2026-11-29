@@ -325,7 +325,7 @@ function App() {
       case 'objects': return route.site ? <ObjectProfile key={route.site} id={route.site} onBack={() => changeRoute({ page: 'objects', network: route.network })} onOpenApplication={openApplicationCenter} onOpenAct={record => changeRoute({ page: 'acts', record })} /> : <Customers key="objects" mode="objects" initialNetwork={route.network} onNetworkChange={network => changeRoute({ page: 'objects', network: network || undefined }, true)} onOpenSite={site => changeRoute({ page: 'objects', network: site.passport_network || undefined, site: site.id })} />;
       case 'acts': return <Acts initialId={route.record} onRecordClose={closeRecord} />;
       case 'payouts': return <Payouts focusedApplication={route.record} onClearFocus={closeRecord} />;
-      case 'statistics': return <Statistics />;
+      case 'statistics': return <Statistics activeTab={route.stats || 'contractors'} onTabChange={stats => changeRoute({ ...route, stats })} />;
       case 'rpv-reports': return <div className="ws-page"><div className="ws-heading"><div><p className="ws-eyebrow">ОБСЯГИ ТА ІСТОРІЯ</p><h1>РПВ та звіти</h1><p>За мережею, регіоном або окремою АЗК.</p></div></div><RPVCounter /></div>;
       case 'administrators': return <Administrators />;
       case 'audit-log': return <AuditLog />;
