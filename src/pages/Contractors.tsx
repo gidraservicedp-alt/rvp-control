@@ -30,6 +30,7 @@ function ContractorProfileModal({
   onToggleAdmin,
   adminUpdating,
   onDelete,
+  onOpenArchivedOrder,
 }: {
   contractor: ContractorListItem;
   onClose: () => void;
@@ -38,6 +39,7 @@ function ContractorProfileModal({
   onToggleAdmin: () => void;
   adminUpdating: boolean;
   onDelete: () => void;
+  onOpenArchivedOrder?: (orderNo: string) => void;
 }) {
   const [apps, setApps] = useState<ContractorApplication[]>([]);
   const [loadingApps, setLoadingApps] = useState(true);
@@ -136,7 +138,7 @@ function ContractorProfileModal({
               <p className="text-xs text-slate-500">Виконано</p>
             </div>
           </div>
-          <SupplierArchive key={contractor.id} contractor={contractor.id} />
+          <SupplierArchive key={contractor.id} contractor={contractor.id} onOpenArchivedOrder={onOpenArchivedOrder} />
           <FinanceWorkspace contractor={contractor.id} compact />
 
           {/* Telegram admin access */}
@@ -239,7 +241,11 @@ function ContractorProfileModal({
   return createPortal(modal, document.body);
 }
 
-export default function Contractors({ initialId, onRecordClose }: { initialId?: string; onRecordClose?: () => void }) {
+export default function Contractors({ initialId, onRecordClose, onOpenArchivedOrder }: {
+  initialId?: string;
+  onRecordClose?: () => void;
+  onOpenArchivedOrder?: (orderNo: string) => void;
+}) {
   const { showToast } = useApp();
   const [contractors, setContractors] = useState<ContractorListItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -358,7 +364,7 @@ export default function Contractors({ initialId, onRecordClose }: { initialId?: 
           </button>
         }
       >
-        <PhoneDirectory openWorker={id=>{
+        <PhoneDirectory onOpenArchivedOrder={onOpenArchivedOrder} openWorker={id=>{
           const worker=contractors.find(c=>c.id===id);
           if(worker)setSelected(worker);else showToast('Профіль ще завантажується.','info');
         }}/>
@@ -578,6 +584,7 @@ export default function Contractors({ initialId, onRecordClose }: { initialId?: 
       {selected && (
         <ContractorProfileModal
           contractor={selected}
+          onOpenArchivedOrder={onOpenArchivedOrder}
           onClose={() => { setSelected(null); onRecordClose?.(); }}
           onEdit={() => { setToEdit(selected); }}
           onToggle={handleToggleFromProfile}

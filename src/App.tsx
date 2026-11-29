@@ -34,6 +34,7 @@ import Finance from '@/pages/Finance';
 import AutomationRules from '@/pages/AutomationRules';
 import Archive from '@/pages/Archive';
 import Login from '@/pages/Login';
+import ArchivedOrderWorkspace from '@/workspace/ArchivedOrderWorkspace';
 
 import { supabase } from '@/lib/supabase';
 import type { PageId } from '@/lib/permissions';
@@ -61,10 +62,10 @@ function App() {
   const [route, setRoute] = useState(() => readRoute(window.location.search));
   const currentPage = route.page;
   const [creating, setCreating] = useState(false);
-  const changeRoute = useCallback((next: WorkspaceRoute, replace = false) => {
+  const changeRoute = useCallback((next: WorkspaceRoute, replace = false, state: { rpvArchiveReturn?: string } = {}) => {
     const url = `${window.location.pathname}${routeSearch(next)}`;
     if (`${window.location.pathname}${window.location.search}` !== url) {
-      window.history[replace ? 'replaceState' : 'pushState']({}, '', url);
+      window.history[replace ? 'replaceState' : 'pushState'](state, '', url);
     }
     setRoute(next);
   }, []);
@@ -73,6 +74,19 @@ function App() {
     changeRoute({ ...current, application: undefined }, true);
   }, [changeRoute]);
   const closeRecord = () => changeRoute({ ...route, record: undefined }, true);
+  const openArchivedOrder = (orderNo: string) => {
+    const current = readRoute(window.location.search);
+    changeRoute({ ...current, archiveOrder: orderNo }, false, {
+      rpvArchiveReturn: `${window.location.pathname}${routeSearch({ ...current, archiveOrder: undefined })}`,
+    });
+  };
+  const closeArchivedOrder = () => {
+    const current = readRoute(window.location.search);
+    const parent = { ...current, archiveOrder: undefined };
+    if (window.history.state?.rpvArchiveReturn === `${window.location.pathname}${routeSearch(parent)}`) {
+      window.history.back();
+    } else changeRoute(parent, true);
+  };
   const [searchOpen, setSearchOpen] = useState(false);
   const [applicationFilter, setApplicationFilter] = useState<ApplicationDashboardFilter>('all');
   const [newApplication, setNewApplication] = useState<NewApplicationNotification | null>(null);
@@ -306,7 +320,7 @@ function App() {
       case 'today': return <Today onNavigate={navigateTo} onNavigateToApplications={() => navigateTo('applications')} onOpenApplication={openApplicationCenter} onOpenAct={id => changeRoute({ page: 'acts', record: id })} onCreate={() => setCreating(true)} onOpenPayout={record => changeRoute({ page: 'payouts', record })} />;
       case 'dashboard': return <Dashboard onNavigate={navigateTo} />;
       case 'applications': return <Applications onOpenApplication={openApplicationCenter} dashboardFilter={applicationFilter} onDashboardFilterChange={setApplicationFilter} />;
-      case 'contractors': return <Contractors initialId={route.record} onRecordClose={closeRecord} />;
+      case 'contractors': return <Contractors initialId={route.record} onRecordClose={closeRecord} onOpenArchivedOrder={openArchivedOrder} />;
       case 'customers': return <Customers key="managers" onOpenSite={site => changeRoute({ page: 'objects', site: site.id, network: site.passport_network || undefined })} />;
       case 'objects': return route.site ? <ObjectProfile key={route.site} id={route.site} onBack={() => changeRoute({ page: 'objects', network: route.network })} onOpenApplication={openApplicationCenter} onOpenAct={record => changeRoute({ page: 'acts', record })} /> : <Customers key="objects" mode="objects" initialNetwork={route.network} onNetworkChange={network => changeRoute({ page: 'objects', network: network || undefined }, true)} onOpenSite={site => changeRoute({ page: 'objects', network: site.passport_network || undefined, site: site.id })} />;
       case 'acts': return <Acts initialId={route.record} onRecordClose={closeRecord} />;
@@ -360,6 +374,7 @@ function App() {
 
         {searchOpen && <GlobalSearchOverlay onClose={() => setSearchOpen(false)} onNavigate={(page, id) => { setSearchOpen(false); if (page === 'applications' && id) openApplicationCenter(id); else changeRoute({ page, record: id }); }} />}
         {route.application && <ApplicationWorkspace key={route.application} id={route.application} onClose={closeApplication} onOpenSite={site => changeRoute({ page: 'objects', site })} onOpenAct={record => changeRoute({ page: 'acts', record })} onPayouts={() => changeRoute({ page: 'payouts', record: route.application })} />}
+        {route.archiveOrder && <ArchivedOrderWorkspace key={route.archiveOrder} orderNo={route.archiveOrder} onClose={closeArchivedOrder} onOpenSite={site => changeRoute({ page: 'objects', site })} />}
         {creating && <NewApplicationModal onClose={() => setCreating(false)} onCreated={() => { setCreating(false); navigateTo('applications'); }} />}
 
         {newApplication && (
