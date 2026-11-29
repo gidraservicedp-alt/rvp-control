@@ -111,13 +111,34 @@ test("Object context and open application survive URL round trip; unknown pages 
   };
   assert.deepEqual(readRoute(routeSearch(route)), {
     ...route,
+    archiveOrder: undefined,
     record: undefined,
     region: undefined,
     month: undefined,
   });
   const report = { page:'rpv-reports', network:'WOG', region:'UA12', month:'2026-10', site:'s-1' };
-  assert.deepEqual(readRoute(routeSearch(report)),{...report,application:undefined,record:undefined});
+  assert.deepEqual(readRoute(routeSearch(report)),{...report,application:undefined,archiveOrder:undefined,record:undefined});
   assert.equal(readRoute("?page=unknown").page, "today");
   const ids = navigationGroups.flatMap((g) => g.items.map((i) => i.id));
   assert.equal(new Set(ids).size, ids.length);
+});
+
+test('archive order links preserve the contractor page and existing context without using the native application key', () => {
+  const context = readRoute('?page=contractors&record=synthetic-worker&network=TEST&region=UA53&month=2026-05');
+  const opened = readRoute(routeSearch({ ...context, archiveOrder: 'TEST-0042' }));
+  assert.equal(opened.archiveOrder, 'TEST-0042');
+  assert.equal(opened.application, undefined);
+  assert.equal(opened.page, 'contractors');
+  for (const key of ['record', 'network', 'region', 'month']) assert.equal(opened[key], context[key]);
+  const closed = readRoute(routeSearch({ ...opened, archiveOrder: undefined }));
+  assert.deepEqual(closed, context);
+});
+
+test('direct archive links retain exact source keys and coexist with native application context', () => {
+  const route = readRoute('?page=statistics&archiveOrder=00042&application=synthetic-native-id&site=synthetic-site');
+  assert.equal(route.archiveOrder, '00042');
+  assert.equal(route.application, 'synthetic-native-id');
+  assert.equal(route.site, 'synthetic-site');
+  assert.deepEqual(readRoute(routeSearch(route)), route);
+  assert.equal(readRoute('?page=contractors&archiveOrder=').archiveOrder, undefined);
 });
