@@ -35,21 +35,23 @@ test('contractor statistics reconciles identity, evidence, exact units, finance 
       for(const row of all.rows) assert.ok(!row.contractor_key.includes('+380'),'no raw phone in deep-link identity');
     });
 
-    await t.test('confirmed evidence wins over mention; cancelled work is excluded; mentions add no performance or money',async()=>{
+    await t.test('item evidence wins over duplicate mentions; known comment-only contractor is assigned; cancelled work is excluded',async()=>{
       const assigned=await report({...period('2026-01-02'),view:'orders'});
       assert.equal(assigned.total_orders,1);
       assert.equal(assigned.total_assignments,1);
       assert.equal(assigned.rows.length,1);
       assert.equal(assigned.rows[0].evidence,'assigned');
+      assert.equal(assigned.rows[0].assignment_basis,'order_item');
       assert.equal((await report({...period('2026-01-02'),view:'mentions'})).rows.length,0);
-      const mentions=await report({...period('2026-01-04'),view:'mentions'});
-      assert.equal(mentions.rows.length,1);
-      assert.equal(mentions.rows[0].completed,false);
-      assert.equal(mentions.total_orders,0);
-      assert.equal(mentions.completed_orders,0);
-      assert.equal(mentions.rows[0].rpv_confirmed_m3,null);
-      for(const key of moneyKeys) assert.equal(mentions.rows[0][key],null);
-      assert.ok(mentions.summary.rpv_m3==null||mentions.summary.rpv_m3===0);
+      const comment=await report({...period('2026-01-04'),view:'orders'});
+      assert.equal(comment.rows.length,1);
+      assert.equal(comment.rows[0].completed,true);
+      assert.equal(comment.rows[0].assignment_basis,'manager_comment');
+      assert.equal(comment.total_orders,1);
+      assert.equal(comment.completed_orders,1);
+      assert.equal(comment.rows[0].rpv_confirmed_m3,99);
+      assert.equal(comment.summary.rpv_m3,99);
+      assert.equal((await report({...period('2026-01-04'),view:'mentions'})).rows.length,0);
       const cancelled=await report({...period('2026-01-05'),view:'orders'});
       assert.equal(cancelled.rows.length,0);
       assert.equal(cancelled.total_included_orders,0);

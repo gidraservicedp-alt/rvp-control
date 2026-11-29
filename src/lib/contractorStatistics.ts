@@ -15,6 +15,12 @@ export const emptyContractorFilters: ContractorFilters = {
 };
 
 export type ContractorMetrics = {
+  /** Completed-order total: confirmed actual, otherwise a clear note quantity. */
+  rpv_order_m3: number | null;
+  /** Only the note quantities used as fallback in the order total. */
+  rpv_note_m3: number | null;
+  comment_assigned_orders: number;
+  volume_review_orders: number;
   rpv_m3: number | null;
   grease_m3: number | null;
   cleaning_m: number | null;
@@ -64,6 +70,7 @@ export type ContractorOrder = {
   contractor_key: string;
   contractor: string;
   evidence: 'assigned' | 'comment';
+  assignment_basis: 'order_item' | 'manager_comment' | 'client_card' | 'native' | 'conflict';
   day: string | null;
   date_basis: string;
   status: string;
@@ -74,6 +81,11 @@ export type ContractorOrder = {
   azk_code: string | null;
   services: ContractorService[];
   rpv_confirmed_m3: number | null;
+  rpv_order_m3: number | null;
+  rpv_note_m3: number | null;
+  volume_basis: 'confirmed' | 'comment' | null;
+  volume_note: string | null;
+  volume_review: boolean;
   upg_billable_m3: number | null;
   crm_procurement_uah: number | null;
   native_accrued_uah: number | null;
