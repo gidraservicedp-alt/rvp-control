@@ -77,6 +77,7 @@ export type WorkspaceRoute = {
   network?: string;
   region?: string;
   month?: string;
+  stats?: 'contractors' | 'rpv';
 };
 const pageIds = new Set<string>([
   ...navigationGroups.flatMap((g) => g.items.map((i) => i.id)),
@@ -96,11 +97,12 @@ export function readRoute(search: string): WorkspaceRoute {
     network: p.get("network") || undefined,
     region: p.get("region") || undefined,
     month: p.get("month") || undefined,
+    stats: p.get("stats") === 'rpv' ? 'rpv' : p.get("stats") === 'contractors' ? 'contractors' : undefined,
   };
 }
 export function routeSearch(route: WorkspaceRoute): string {
   const p = new URLSearchParams({ page: route.page });
-  for (const key of ["application", "archiveOrder", "site", "record", "network", "region", "month"] as const)
+  for (const key of ["application", "archiveOrder", "site", "record", "network", "region", "month", "stats"] as const)
     if (route[key]) p.set(key, route[key]!);
   return `?${p}`;
 }

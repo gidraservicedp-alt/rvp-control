@@ -1,328 +1,119 @@
-import {fetchFinanceReport} from './financeApi';
 import { supabase } from '@/lib/supabase';
-import { normalizeStatus } from '@/utils/helpers';
 
-export interface StatusDistribution {
-  name: string;
-  value: number;
-}
+export type StatisticsSource = 'all' | 'keycrm' | 'rpv';
 
-export interface DailyPoint {
-  date: string;
-  заявки: number;
-  виконані: number;
-}
+export type StatisticsFilters = {
+  from: string;
+  to: string;
+  source: StatisticsSource;
+  network: string;
+};
 
-export interface MonthlyPayout {
+export const emptyStatisticsFilters: StatisticsFilters = {
+  from: '', to: '', source: 'all', network: '',
+};
+
+export type StatisticsVolumes = {
+  /** Approved actual volume, including positive owner-reviewed archive values. */
+  rpv_confirmed_m3: number | null;
+  /** Clear comment/card quantities used only when actual volume is unavailable. */
+  rpv_note_m3: number | null;
+  /** Completed-order total: actual volume, otherwise the clear note quantity. */
+  rpv_order_m3: number | null;
+};
+
+export type StatisticsSummary = StatisticsVolumes & {
+  orders: number;
+  completed_orders: number;
+  keycrm_orders: number;
+  native_orders: number;
+  excluded_cancelled_orders: number;
+  /** Undated orders before date filtering; excluded when a date limit is set. */
+  undated_orders: number;
+  unassigned_orders: number;
+  volume_review_orders: number;
+  missing_volume_orders: number;
+  rpv_orders: number;
+  completed_rpv_orders: number;
+  grease_m3: number | null;
+  cleaning_m: number | null;
+  washing_services: number | null;
+};
+
+export type StatisticsMonth = StatisticsVolumes & {
   month: string;
-  виплачено: number;
-  очікує: number;
-}
+  orders: number;
+  completed_orders: number;
+  keycrm_orders: number;
+  native_orders: number;
+  missing_volume_orders: number;
+};
 
-export interface ContractorRanking {
+export type StatisticsGroup = {
   name: string;
-  виконано: number;
-  виплачено: number;
-}
+  orders: number;
+  completed_orders: number;
+  rpv_order_m3: number | null;
+};
 
-export interface RegionStat {
-  name: string;
-  count: number;
-}
+export type StatisticsFinanceMonth = {
+  month: string;
+  accrued_uah: number | null;
+  paid_uah: number | null;
+  debt_uah: number | null;
+};
 
-interface ContractorData {
-  first_name: string | null;
-  last_name: string | null;
-  region_name: string | null;
-  region_code: string | null;
-}
+export type StatisticsFinance = {
+  /** Native contractor settlements grouped by the order's work month. */
+  accrued_uah: number | null;
+  paid_uah: number | null;
+  debt_uah: number | null;
+  missing_amount_orders: number;
+  /** CRM order amounts are not evidence of customer or contractor payment. */
+  crm_amount_uah: number | null;
+  crm_amount_orders: number;
+  crm_procurement_uah: number | null;
+  crm_procurement_orders: number;
+  monthly: StatisticsFinanceMonth[];
+};
 
-interface AppRow {
-  id: string;
-  status: string;
-  payout_amount: number | null;
-  payout_status: string | null;
-  created_at: string;
-  paid_at: string | null;
-  contractor_id: string | null;
+export type StatisticsReport = {
+  financial_access: boolean;
+  summary: StatisticsSummary;
+  monthly: StatisticsMonth[];
+  statuses: { status: string; count: number }[];
+  networks: StatisticsGroup[];
+  regions: StatisticsGroup[];
+  /** Bounds and source counts respect source/network, before date filtering. */
+  bounds: { from: string | null; to: string | null };
+  source_counts: { keycrm: number; rpv: number };
+  options: { networks: string[] };
+  finance: StatisticsFinance | null;
+};
 
-  contractor: ContractorData | null;
-}
+export type StatisticsResponse = StatisticsReport | { limited: true };
 
-function buildName(
-  c: ContractorData | null,
-): string {
-  if (!c) return '—';
-
-  const parts = [
-    c.first_name,
-    c.last_name,
-  ].filter(
-    (p) => p && p.trim(),
-  );
-
-  return parts.join(' ') || '—';
-}
-
-export async function fetchStatistics(): Promise<{
-  statusDist: StatusDistribution[];
-  daily: DailyPoint[];
-  monthlyPayouts: MonthlyPayout[];
-  topContractors: ContractorRanking[];
-  regionStats: RegionStat[];
-}> {
-  const {
-    data,
-    error,
-  } = await supabase
-    .from('applications')
-    .select(`
-      id,
-      status,
-      payout_amount,
-      payout_status,
-      created_at,
-      paid_at,
-      contractor_id,
-      contractor:contractors (
-        first_name,
-        last_name,
-        region_name,
-        region_code
-      )
-    `)
-    .order(
-      'created_at',
-      {
-        ascending: true,
-      },
-    );
+/** One aggregate RPC covers the full archive, without a client-side row limit. */
+export async function fetchStatistics(
+  filters: StatisticsFilters = emptyStatisticsFilters,
+  signal?: AbortSignal,
+): Promise<StatisticsResponse> {
+  const request = supabase.rpc('rpv_statistics', {
+    p_from: filters.from || null,
+    p_to: filters.to || null,
+    p_source: filters.source,
+    p_network: filters.network || null,
+  });
+  const { data, error } = await (signal ? request.abortSignal(signal) : request);
 
   if (error) {
-    throw new Error(
-      `Не вдалося завантажити статистику: ${error.message}`,
-    );
-  }
-
-  const rows =
-    (data ?? []) as unknown as AppRow[];
-
-  // =====================================================
-  // STATUS DISTRIBUTION
-  // =====================================================
-
-  const statusMap =
-    new Map<string, number>();
-
-  for (const row of rows) {
-    const ns =
-      normalizeStatus(
-        row.status,
-      );
-
-    statusMap.set(
-      ns,
-      (statusMap.get(ns) ?? 0) + 1,
-    );
-  }
-
-  const statusDist:
-    StatusDistribution[] =
-    Array.from(
-      statusMap.entries(),
-    ).map(
-      ([name, value]) => ({
-        name,
-        value,
-      }),
-    );
-
-  // =====================================================
-  // DAILY - LAST 30 DAYS
-  // =====================================================
-
-  const dailyMap =
-    new Map<
-      string,
-      {
-        заявки: number;
-        виконані: number;
-      }
-    >();
-
-  for (const row of rows) {
-    const day =
-      row.created_at?.slice(
-        0,
-        10,
-      );
-
-    if (!day) {
-      continue;
+    if (error.code === '42501') {
+      throw new Error('Немає доступу до статистики архіву. Зверніться до власника системи.');
     }
-
-    const entry =
-      dailyMap.get(day) ?? {
-        заявки: 0,
-        виконані: 0,
-      };
-
-    entry.заявки++;
-
-    if (
-      normalizeStatus(
-        row.status,
-      ) === 'Виконана'
-    ) {
-      entry.виконані++;
-    }
-
-    dailyMap.set(
-      day,
-      entry,
-    );
+    throw new Error(`Не вдалося завантажити статистику: ${error.message}`);
   }
-
-  const daily:
-    DailyPoint[] =
-    Array.from(
-      dailyMap.entries(),
-    )
-      .map(
-        ([date, value]) => ({
-          date,
-          ...value,
-        }),
-      )
-      .sort(
-        (a, b) =>
-          a.date.localeCompare(
-            b.date,
-          ),
-      )
-      .slice(-30);
-
-  // =====================================================
-  // MONTHLY PAYOUTS
-  // =====================================================
-
-  const finance=await fetchFinanceReport();
-  const monthlyPayouts: MonthlyPayout[]=finance.monthly.map(m=>({month:m.month,виплачено:m.paid,очікує:m.debt}));
-
-  // =====================================================
-  // TOP CONTRACTORS
-  // =====================================================
-
-  const contractorMap =
-    new Map<
-      string,
-      {
-        name: string;
-        виконано: number;
-        виплачено: number;
-      }
-    >();
-
-  for (const row of rows) {
-    if (
-      !row.contractor_id
-    ) {
-      continue;
-    }
-
-    const entry =
-      contractorMap.get(
-        row.contractor_id,
-      ) ?? {
-        name:
-          buildName(
-            row.contractor,
-          ),
-        виконано: 0,
-        виплачено: 0,
-      };
-
-    if (
-      normalizeStatus(
-        row.status,
-      ) === 'Виконана'
-    ) {
-      entry.виконано++;
-    }
-
-    entry.виплачено=finance.contractors.find(c=>c.contractor_id===row.contractor_id)?.paid||0;
-
-    contractorMap.set(
-      row.contractor_id,
-      entry,
-    );
+  if (!data || typeof data !== 'object') {
+    throw new Error('Сервер не повернув статистику. Спробуйте ще раз.');
   }
-
-  const topContractors:
-    ContractorRanking[] =
-    Array.from(
-      contractorMap.values(),
-    )
-      .sort(
-        (a, b) =>
-          b.виконано -
-          a.виконано,
-      )
-      .slice(
-        0,
-        10,
-      );
-
-  // =====================================================
-  // REGIONS
-  // =====================================================
-
-  const regionMap =
-    new Map<
-      string,
-      number
-    >();
-
-  for (const row of rows) {
-    const region =
-      row.contractor
-        ?.region_name ||
-      row.contractor
-        ?.region_code ||
-      'Без регіону';
-
-    regionMap.set(
-      region,
-      (
-        regionMap.get(
-          region,
-        ) ?? 0
-      ) + 1,
-    );
-  }
-
-  const regionStats:
-    RegionStat[] =
-    Array.from(
-      regionMap.entries(),
-    )
-      .map(
-        ([name, count]) => ({
-          name,
-          count,
-        }),
-      )
-      .sort(
-        (a, b) =>
-          b.count -
-          a.count,
-      );
-
-  return {
-    statusDist,
-    daily,
-    monthlyPayouts,
-    topContractors,
-    regionStats,
-  };
+  return data as StatisticsResponse;
 }

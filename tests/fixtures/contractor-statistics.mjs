@@ -17,7 +17,7 @@ export async function snapshotContractorData(db) {
     'reviews',(select jsonb_agg(to_jsonb(r) order by source_key) from rpv_keycrm_owner_review_20261127 r)) data`)).rows[0].data;
 }
 
-export async function createContractorDb({evidence=true}={}) {
+export async function createContractorDb({evidence=true,statistics=true}={}) {
   const db = new PGlite();
   try {
   await db.exec(`
@@ -146,6 +146,13 @@ export async function createContractorDb({evidence=true}={}) {
       const correction=await fs.readFile(new URL(`../../supabase/migrations/${name}`, import.meta.url),'utf8');
       if(!correction.trim()) throw new Error(`Contractor migration has not been written yet: ${name}`);
       await db.exec(correction);
+    }
+    if(statistics) {
+      // Existing contractor/archive regressions must exercise the current shared
+      // note parser after the all-history migration, not only its old definition.
+      const current=await fs.readFile(new URL('../../supabase/migrations/20261129091636_all_history_statistics.sql', import.meta.url),'utf8');
+      if(!current.trim()) throw new Error('All-history statistics migration has not been written yet');
+      await db.exec(current);
     }
   }
 
