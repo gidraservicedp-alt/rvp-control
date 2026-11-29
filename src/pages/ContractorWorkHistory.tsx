@@ -25,8 +25,30 @@ function formatDay(value: string | null) {
 }
 
 function Quantity({ value, unit = '' }: { value: number | null; unit?: string }) {
-  return value == null ? <span className="cs-unknown" title="Немає підтверджених даних">—</span>
+  return value == null ? <span className="cs-unknown" title="Немає даних про обсяг">—</span>
     : <>{numbers.format(value)}{unit && <span className="cs-unit"> {unit}</span>}</>;
+}
+
+// Older RPC responses remain usable while the database and browser update.
+function orderVolume(metrics: ContractorMetrics): number | null {
+  return metrics.rpv_order_m3 ?? metrics.rpv_m3 ?? null;
+}
+
+function VolumeSources({ metrics }: { metrics: ContractorMetrics }) {
+  return <span className="cs-volume-sources">
+    {metrics.rpv_m3 != null && <span>Підтверджений факт: <strong>{numbers.format(metrics.rpv_m3)} м³</strong></span>}
+    {metrics.rpv_note_m3 != null && <span>Із заявок / коментарів: <strong>{numbers.format(metrics.rpv_note_m3)} м³</strong></span>}
+  </span>;
+}
+
+function assignmentLabel(job: ContractorOrder) {
+  switch (job.assignment_basis ?? (job.source === 'rpv' ? 'native' : job.evidence === 'assigned' ? 'order_item' : 'conflict')) {
+    case 'manager_comment': return 'Підрядник за телефоном у коментарі';
+    case 'client_card': return 'Підрядник за телефоном у картці';
+    case 'order_item': return 'Підрядник у позиції KeyCRM';
+    case 'native': return 'Призначено в РПВ Контроль';
+    default: return 'Призначення потребує звірки';
+  }
 }
 
 function Currency({ value }: { value: number | null }) {
@@ -45,13 +67,14 @@ function DataNotes({ metrics, financialAccess }: { metrics: ContractorMetrics; f
     financialAccess && metrics.missing_amount_orders > 0 && `Суми для звірки: ${numbers.format(metrics.missing_amount_orders)}`,
     metrics.missing_quantity_orders > 0 && `Неповні обсяги: ${numbers.format(metrics.missing_quantity_orders)}`,
     metrics.unallocated_orders > 0 && `Обсяги не розподілені: ${numbers.format(metrics.unallocated_orders)}`,
+    (metrics.volume_review_orders ?? 0) > 0 && `Обсяг потребує звірки: ${numbers.format(metrics.volume_review_orders)}`,
   ].filter(Boolean);
   return notes.length ? <ul className="cs-data-notes" aria-label="Дані для звірки">{notes.map(note => <li key={String(note)}>{note}</li>)}</ul> : null;
 }
 
 function VolumeMetrics({ metrics }: { metrics: ContractorMetrics }) {
   return <dl className="cs-volume-metrics">
-    <div><dt>РПВ · факт</dt><dd><Quantity value={metrics.rpv_m3} unit="м³" /></dd></div>
+    <div><dt>РПВ · обсяг замовлень</dt><dd><Quantity value={orderVolume(metrics)} unit="м³" /></dd><VolumeSources metrics={metrics} /></div>
     <div><dt>Жировловлювачі</dt><dd><Quantity value={metrics.grease_m3} unit="м³" /></dd></div>
     <div><dt>Прочищення</dt><dd><Quantity value={metrics.cleaning_m} unit="пог. м" /></dd></div>
     <div><dt>Розмивання</dt><dd><Quantity value={metrics.washing_services} unit="послуг" /></dd></div>
@@ -76,7 +99,7 @@ function ContractorRoster({ groups, financialAccess, open }: {
         <caption className="sr-only">Підрядники, підтверджені роботи, обсяги та розрахунки за вибраними умовами</caption>
         <thead><tr>
           <th scope="col">Підрядник</th><th scope="col">Замовлення</th>
-          <th scope="col">РПВ, м³<br /><span>факт</span></th>
+          <th scope="col">РПВ, м³<br /><span>обсяг замовлень</span></th>
           <th scope="col">Жировловлювачі,<br />м³</th><th scope="col">Прочищення,<br />пог. м</th>
           <th scope="col">Розмивання,<br />послуг</th>
           {financialAccess && <><th scope="col">Закупівля<br />KeyCRM</th><th scope="col">Розрахунки<br />РПВ Контроль</th></>}
@@ -91,8 +114,10 @@ function ContractorRoster({ groups, financialAccess, open }: {
           <td><strong>{numbers.format(group.orders)}</strong><small>виконано / закрито {numbers.format(group.completed_orders)}</small>
             {group.keycrm_orders > 0 && <small>KeyCRM · {numbers.format(group.keycrm_orders)}</small>}
             {group.native_orders > 0 && <small>РПВ · {numbers.format(group.native_orders)}</small>}
+            {(group.metrics.comment_assigned_orders ?? 0) > 0 && <small>За телефоном у заявці · {numbers.format(group.metrics.comment_assigned_orders)}</small>}
           </td>
-          <td><Quantity value={group.metrics.rpv_m3} />
+          <td><Quantity value={orderVolume(group.metrics)} /><VolumeSources metrics={group.metrics} />
+            {(group.metrics.volume_review_orders ?? 0) > 0 && <small className="cs-attention">Обсяг потребує звірки: {numbers.format(group.metrics.volume_review_orders)}</small>}
             {group.metrics.upg_billable_m3 != null && <small>UPG до розрахунку<br />{numbers.format(group.metrics.upg_billable_m3)} м³</small>}
           </td>
           <td><Quantity value={group.metrics.grease_m3} /></td>
@@ -124,12 +149,14 @@ function ContractorRoster({ groups, financialAccess, open }: {
       <Tags values={[...group.sources.map(source => sourceNames[source]), ...group.tags.slice(0, 3)]} />
       {group.orders === 0 ? <p className="cs-no-work">Ще немає підтверджених робіт</p> : <>
         <div className="cs-order-counts"><p><strong>{numbers.format(group.orders)}</strong> замовлень</p><p><strong>{numbers.format(group.completed_orders)}</strong> виконано / закрито</p></div>
+        {(group.metrics.comment_assigned_orders ?? 0) > 0 && <p className="cs-evidence-count">За телефоном у заявці · {numbers.format(group.metrics.comment_assigned_orders)} замовлень</p>}
         <dl className="cs-known-volumes">
-          {group.metrics.rpv_m3 != null && <div><dt>РПВ · факт</dt><dd><Quantity value={group.metrics.rpv_m3} unit="м³" /></dd></div>}
+          {orderVolume(group.metrics) != null && <div className="cs-order-volume-cell"><dt>РПВ · обсяг замовлень</dt><dd><Quantity value={orderVolume(group.metrics)} unit="м³" /></dd><VolumeSources metrics={group.metrics} /></div>}
           {group.metrics.grease_m3 != null && <div><dt>Жировловлювачі</dt><dd><Quantity value={group.metrics.grease_m3} unit="м³" /></dd></div>}
           {group.metrics.cleaning_m != null && <div><dt>Прочищення</dt><dd><Quantity value={group.metrics.cleaning_m} unit="пог. м" /></dd></div>}
           {group.metrics.washing_services != null && <div><dt>Розмивання</dt><dd><Quantity value={group.metrics.washing_services} unit="послуг" /></dd></div>}
         </dl>
+        {(group.metrics.volume_review_orders ?? 0) > 0 && <p className="cs-volume-review cs-attention">Обсяг потребує звірки: {numbers.format(group.metrics.volume_review_orders)}</p>}
         {financialAccess && <div className="cs-card-finance-insight">
           {group.metrics.native_debt_uah != null && group.metrics.native_debt_uah > 0 && <p><span>Борг РПВ</span><strong className="cs-debt"><Currency value={group.metrics.native_debt_uah} /></strong></p>}
           {group.metrics.crm_procurement_uah != null && <p><span>Закупівля KeyCRM</span><strong><Currency value={group.metrics.crm_procurement_uah} /></strong></p>}
@@ -151,16 +178,22 @@ function ContractorRoster({ groups, financialAccess, open }: {
 function OrderCard({ job, financialAccess }: { job: ContractorOrder; financialAccess: boolean }) {
   const isMention = job.evidence === 'comment';
   const title = `${job.source === 'keycrm' ? 'KeyCRM' : 'РПВ'} № ${job.order_no}`;
+  const volume = job.rpv_order_m3 ?? job.rpv_confirmed_m3 ?? null;
+  const basis = job.volume_basis ?? (job.rpv_confirmed_m3 != null ? 'confirmed' : null);
   return <article className="cs-order-card">
     <header><div><h4>{job.contractor}</h4><p className="rpv-application-number">{title}</p></div>
       <span className={`cs-status ${job.completed ? 'is-completed' : ''}`}>{job.source === 'rpv' ? normalizeStatus(job.status) : job.status}</span></header>
+    <p className={`cs-assignment-basis ${isMention ? 'cs-attention' : ''}`}>{assignmentLabel(job)}</p>
     <p className="cs-order-place">{[job.network, job.azk_code && `АЗК ${job.azk_code}`].filter(Boolean).join(' · ') || 'Об’єкт не вказано'}</p>
     {job.site && <p className="cs-order-address">{job.site}</p>}
     {job.region && <p className="cs-location">{job.region}</p>}
     <p className="cs-order-date">{job.day ? <><time dateTime={job.day}>{formatDay(job.day)}</time> · {job.date_basis}</> : 'Дата роботи не підтверджена'}</p>
-    {isMention ? <p className="cs-notice">Телефон згадано в коментарі. Призначення та виконання цим підрядником не підтверджені.</p>
+    {isMention ? <p className="cs-notice">У джерелах указано різних підрядників. Це призначення потребує звірки; роботи й обсяги за ним не додано до підсумків.</p>
       : <div className="cs-order-highlights">
-        {job.rpv_confirmed_m3 != null && <p>РПВ · факт <strong>{numbers.format(job.rpv_confirmed_m3)} м³</strong></p>}
+        {volume != null && <p>РПВ · обсяг замовлення <strong>{numbers.format(volume)} м³</strong></p>}
+        {volume != null && basis === 'confirmed' && <p className="cs-volume-basis">Підтверджений фактичний обсяг</p>}
+        {volume != null && basis === 'comment' && <p className="cs-volume-basis">Обсяг із заявки / коментаря</p>}
+        {job.volume_review && <p className="cs-attention">Обсяг потребує звірки</p>}
         {job.upg_billable_m3 != null && <p>UPG до розрахунку <strong>{numbers.format(job.upg_billable_m3)} м³</strong></p>}
         {financialAccess && job.payment_state === 'unknown' && <p className="cs-attention">Оплата підряднику: потрібна звірка</p>}
         {financialAccess && job.payment_state === 'paid' && <p>Сплачено підряднику <strong><Currency value={job.native_paid_uah} /></strong></p>}
@@ -169,7 +202,8 @@ function OrderCard({ job, financialAccess }: { job: ContractorOrder; financialAc
     <details className="cs-order-details"><summary>Деталі замовлення<ChevronDown size={17} aria-hidden="true" /></summary>
       <div className="cs-detail-body">
         {!isMention && <>
-          <h5>Послуги</h5>
+          {job.volume_note && (basis === 'comment' || job.volume_review) && <blockquote className="cs-volume-note"><span>Запис у заявці / коментарі</span><p>{job.volume_note}</p></blockquote>}
+          <h5>Послуги та кількості з джерел</h5>
           {job.quantity_unallocated && <p className="cs-notice">У замовленні кілька підрядників. Обсяги між ними ще не розподілені.</p>}
           {job.services.length ? <ul className="cs-service-list">{job.services.map((line, index) => <li key={`${index}-${line.service}`}>
             <span>{line.service}</span><strong>{line.qty == null ? 'Кількість не підтверджена' : <Quantity value={line.qty} unit={line.unit || ''} />}</strong>
@@ -207,7 +241,8 @@ function Profile({ group, financialAccess, back }: { group: ContractorGroup; fin
       {group.networks.length > 0 && <p><span>Мережі</span>{group.networks.join(' · ')}</p>}
     </div>}
     <div className="cs-order-counts"><p><strong>{numbers.format(group.keycrm_orders)}</strong> KeyCRM</p><p><strong>{numbers.format(group.native_orders)}</strong> РПВ Контроль</p>
-      <p><strong>{numbers.format(group.completed_orders)}</strong> виконано / закрито</p></div>
+      <p><strong>{numbers.format(group.completed_orders)}</strong> виконано / закрито</p>
+      {(group.metrics.comment_assigned_orders ?? 0) > 0 && <p><strong>{numbers.format(group.metrics.comment_assigned_orders)}</strong> за телефоном у заявці</p>}</div>
     <VolumeMetrics metrics={group.metrics} />
     {group.metrics.upg_billable_m3 != null && <p className="cs-billable">UPG до розрахунку: <strong>{numbers.format(group.metrics.upg_billable_m3)} м³</strong>. Фактичний обсяг показано окремо.</p>}
     {financialAccess && <FinanceMetrics metrics={group.metrics} nativeOrders={group.native_orders} />}
@@ -344,9 +379,9 @@ export default function ContractorWorkHistory() {
       {[filters.from, filters.to, filters.network, filters.region, filters.service].some(Boolean) && <p className="cs-applied-filters">{[period, filters.network, filters.region, filters.service && (serviceNames[filters.service] || filters.service)].filter(Boolean).join(' · ')}</p>}
     </form>
     <nav className="cs-views" aria-label="Вигляд статистики підрядників">
-      {([['groups', 'Усі підрядники'], ['orders', 'Призначені замовлення'], ['mentions', 'Згадки в коментарях']] as const).map(([mode, label]) =>
+      {([['groups', 'Усі підрядники'], ['orders', 'Призначені замовлення'], ['mentions', 'Потребує звірки']] as const).map(([mode, label]) =>
         <button key={mode} type="button" className={`cs-button ${view === mode ? 'is-selected' : ''}`} aria-pressed={view === mode}
-          onClick={() => { setView(mode); setPage(0); if (mode === 'groups') setSelected(null); }}><span className="cs-tab-wide">{label}</span><span className="cs-tab-short">{mode === 'groups' ? 'Підрядники' : mode === 'orders' ? 'Замовлення' : 'Згадки'}</span></button>)}
+          onClick={() => { setView(mode); setPage(0); if (mode === 'groups') setSelected(null); }}><span className="cs-tab-wide">{label}</span><span className="cs-tab-short">{mode === 'groups' ? 'Підрядники' : mode === 'orders' ? 'Замовлення' : 'Звірка'}</span></button>)}
     </nav>
     {dateError ? <p className="cs-error" role="alert">{dateError}</p>
       : error ? <div className="cs-error" role="alert"><p>{error}</p><button className="cs-button" type="button" onClick={() => setAttempt(value => value + 1)}>Повторити</button></div>
@@ -358,8 +393,8 @@ export default function ContractorWorkHistory() {
               {!selected && view !== 'mentions' && <>
                 <dl className="cs-summary">
                   <div><dt>Підрядники</dt><dd>{numbers.format(history.total_contractors)}</dd><small>у вибірці</small></div>
-                  <div><dt>Замовлення</dt><dd>{numbers.format(history.total_orders)}</dd><small>{numbers.format(history.completed_orders)} виконано / закрито</small></div>
-                  <div><dt>РПВ · фактичний обсяг</dt><dd><Quantity value={history.summary.rpv_m3} unit="м³" /></dd><small>підтверджені роботи</small></div>
+                  <div><dt>Замовлення</dt><dd>{numbers.format(history.total_orders)}</dd><small>{numbers.format(history.completed_orders)} виконано / закрито</small>{(history.summary.comment_assigned_orders ?? 0) > 0 && <small>За телефоном у заявці: {numbers.format(history.summary.comment_assigned_orders)}</small>}</div>
+                  <div className="cs-summary-order-volume"><dt>РПВ · обсяг замовлень</dt><dd><Quantity value={orderVolume(history.summary)} unit="м³" /></dd><VolumeSources metrics={history.summary} /></div>
                   {history.financial_access ? <div><dt>Борг РПВ за вибіркою</dt><dd className={history.summary.native_debt_uah ? 'cs-debt' : ''}><Currency value={history.summary.native_debt_uah} /></dd><small>{history.summary.missing_amount_orders > 0 ? `Суми для звірки: ${numbers.format(history.summary.missing_amount_orders)}. ` : ''}Історичні оплати CRM потребують звірки</small></div>
                     : <div><dt>Прочищення</dt><dd><Quantity value={history.summary.cleaning_m} unit="пог. м" /></dd><small>підтверджені роботи</small></div>}
                 </dl>
@@ -370,16 +405,16 @@ export default function ContractorWorkHistory() {
                   <DataNotes metrics={history.summary} financialAccess={history.financial_access} />
                 </div></details>
               </>}
-              {view === 'mentions' && <p className="cs-notice">Згадки допомагають знайти зв’язок із замовленням. Вони не додають виконані роботи, обсяги або розрахунки до статистики підрядника.</p>}
+              {view === 'mentions' && <p className="cs-notice">Тут залишилися суперечливі призначення: у джерелах указано різних підрядників. Однозначні телефони в коментарях уже враховано в історії замовлень.</p>}
               <div className="cs-results-heading"><h3 ref={resultHeading} tabIndex={-1}>
                 {view === 'groups' ? `Усі підрядники · ${numbers.format(history.total_rows)}`
-                  : view === 'mentions' ? `Згадки · ${numbers.format(history.mention_links)}`
+                  : view === 'mentions' ? `Потребує звірки · ${numbers.format(history.mention_links)}`
                     : `Історія замовлень · ${numbers.format(history.total_rows)}`}
               </h3>{pages > 1 && <span>Сторінка {page + 1} із {pages}</span>}</div>
               {history.rows.length ? view === 'groups'
                 ? <ContractorRoster groups={history.rows as ContractorGroup[]} financialAccess={history.financial_access} open={selectGroup} />
                 : <div className="cs-order-list">{(history.rows as ContractorOrder[]).map(job => <OrderCard key={`${job.order_key}|${job.contractor_key}`} job={job} financialAccess={history.financial_access} />)}</div>
-                : <div className="cs-empty" role="status"><UsersRound size={28} aria-hidden="true" /><p>{view === 'groups' ? 'За цими умовами підрядників немає.' : view === 'mentions' ? 'За цими умовами згадок немає.' : 'За цими умовами підтверджених замовлень немає.'}</p>
+                : <div className="cs-empty" role="status"><UsersRound size={28} aria-hidden="true" /><p>{view === 'groups' ? 'За цими умовами підрядників немає.' : view === 'mentions' ? 'Суперечливих призначень за цими умовами немає.' : 'За цими умовами підтверджених замовлень немає.'}</p>
                   {hasFilters && <p>Спробуйте інший період або скиньте фільтри.</p>}</div>}
               {pages > 1 && <nav className="cs-pagination" aria-label="Сторінки статистики підрядників">
                 <button type="button" className="cs-button" disabled={page === 0} onClick={() => changePage(page - 1)}><ChevronLeft size={17} aria-hidden="true" />Назад</button>
@@ -387,7 +422,7 @@ export default function ContractorWorkHistory() {
                 <button type="button" className="cs-button" disabled={page + 1 >= pages} onClick={() => changePage(page + 1)}>Далі<ChevronRight size={17} aria-hidden="true" /></button>
               </nav>}
               <footer className="cs-footnotes">
-                <p>Обсяги — за підтвердженими виконаними роботами. «—» означає відсутність підтверджених даних. Розрахунковий мінімум UPG показано окремо від фактичних кубів.</p>
+                <p>Обсяг замовлень за виконаними роботами складається з підтвердженого факту та однозначних обсягів із заявок / коментарів, коли факту немає. Ці джерела показано окремо. «—» означає відсутність даних; суперечливі обсяги потребують звірки. Розрахунковий мінімум UPG показано окремо.</p>
                 {history.financial_access && <p>Закупівля KeyCRM — сума відомих цін у позиціях замовлень. Виплати та борг РПВ — підтверджені записи за вибраними замовленнями; історичний борг KeyCRM до звірки не визначений.</p>}
                 {!selected && !filters.query && history.unassigned_orders > 0 && <p>Без підтвердженого підрядника у вибірці: <strong>{numbers.format(history.unassigned_orders)}</strong> із {numbers.format(history.total_included_orders)} замовлень. Їх не додано до показників конкретних виконавців.</p>}
               </footer>
