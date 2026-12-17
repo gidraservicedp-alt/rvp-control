@@ -1,3 +1,4 @@
+import ApplicationSaleEditor from './ApplicationSaleEditor';
 import WorkVolumeEditor from '@/workspace/WorkVolumeEditor';
 import OrderEditChanges from '@/workspace/OrderEditChanges';
 import { formatWorkVolume, hasWorkVolume } from '@/workspace/workVolume';
@@ -366,7 +367,8 @@ export default function ApplicationActionDrawer({ application, onClose, onChange
             </div>
           ) : tab === 'actions' ? (
             <div className="space-y-5">
-              <WorkVolumeEditor key={`${application.id}-${application.status}`} applicationId={application.id} onVolume={setActualVolume} onSaved={refreshAll}/>
+              <ApplicationSaleEditor application={application} onSaved={refreshAll}/>
+              {application.status !== 'Нова' && <WorkVolumeEditor key={`${application.id}-${application.status}`} applicationId={application.id} onVolume={setActualVolume} onSaved={refreshAll}/>}
               <section>
                 <div className="mb-3 flex items-center justify-between">
                   <h3 className="text-xs font-bold uppercase tracking-[0.16em] text-slate-500">Швидкі дії</h3>
@@ -377,7 +379,7 @@ export default function ApplicationActionDrawer({ application, onClose, onChange
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   <button
                     onClick={handleStart}
-                    disabled={busy !== null || application.status === 'В роботі' || awaitingAct || isFinished}
+                    disabled={busy !== null || application.status === 'Нова' || application.status === 'В роботі' || awaitingAct || isFinished}
                     className="flex min-h-20 flex-col items-center justify-center gap-1.5 rounded-2xl border border-blue-500/20 bg-blue-500/[0.07] text-xs font-semibold text-blue-300 disabled:opacity-35"
                   >
                     {busy === 'start' ? <Loader2 size={20} className="animate-spin" /> : <PlayCircle size={20} />}
@@ -385,7 +387,7 @@ export default function ApplicationActionDrawer({ application, onClose, onChange
                   </button>
                   <button
                     onClick={handleComplete}
-                    disabled={busy !== null || !hasWorkVolume(actualVolume) || application.status === 'Виконана' || application.status === 'Скасована'}
+                    disabled={busy !== null || application.status === 'Нова' || !hasWorkVolume(actualVolume) || application.status === 'Виконана' || application.status === 'Скасована'}
                     className="flex min-h-20 flex-col items-center justify-center gap-1.5 rounded-2xl border border-emerald-500/20 bg-emerald-500/[0.07] text-xs font-semibold text-emerald-300 disabled:opacity-35"
                   >
                     {busy === 'complete' ? <Loader2 size={20} className="animate-spin" /> : <CheckCircle2 size={20} />}
@@ -420,7 +422,7 @@ export default function ApplicationActionDrawer({ application, onClose, onChange
                 </div>
               </section>
 
-              <section className="rounded-2xl border border-white/[0.07] bg-white/[0.025] p-4">
+              {application.status !== 'Нова' && !isFinished && <section className="rounded-2xl border border-white/[0.07] bg-white/[0.025] p-4">
                 <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
                   <UserRoundCheck size={16} className="text-blue-400" /> Підрядник
                 </h3>
@@ -443,7 +445,7 @@ export default function ApplicationActionDrawer({ application, onClose, onChange
                     {busy === 'assign' ? 'Збереження…' : application.contractorId ? 'Перепризначити' : 'Призначити'}
                   </button>
                 </div>
-              </section>
+              </section>}
 
               <section className="rounded-2xl border border-white/[0.07] bg-white/[0.025] p-4">
                 <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">

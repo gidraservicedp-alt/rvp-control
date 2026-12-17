@@ -94,3 +94,30 @@ test('AZK selector loads beyond the first 50, preserves leading zeros and discar
  await assert.rejects(loadNetworkSites('WOG',async()=>({sites:[],more:true})),/повний список/);
  assert.deepEqual(await loadNetworkSites('UPG',async()=>({sites:[],more:false})),[]);
 });
+
+test('intake role checks, no contractor or pricing on new, accept then price',async()=>{
+ const site=uid(210), id=uid(211);
+ const db=await serviceDatabase();
+ try {
+ await db.exec(`alter table rpv_customer_sites add label text,add passport_network text,add passport_azk_code text,add merged_into uuid;
+ alter table applications add scheduled_at timestamptz,add deadline_at timestamptz,add order_date_text text,add manager_comment text,add request_source text,add azk_code text;
+ create function public.rpv_valid_work_volume(numeric) returns boolean language sql immutable as $$select coalesce($1>0 and $1<1000000 and $1=round($1,3),false)$$;
+ insert into admin_users values('${owner}','owner',true),('${viewer}','viewer',true);
+ insert into rpv_customer_sites(id,label,address,passport_network,passport_azk_code) values('${site}','АЗК UPG 99','Test address','UPG','99');`);
+ await db.exec(await fs.readFile(new URL('../supabase/migrations/20261217123034_rpv_sale_intake_workflow.sql',import.meta.url),'utf8'));
+ await db.query("select set_config('request.jwt.claim.sub',$1,false)",[viewer]); await db.exec('set role authenticated');
+ const create=()=>db.query('select * from rpv_office_create_intake($1,$2,$3,$4,$5,$6)',[site,id,'Відкачка',null,'',12]);
+ await assert.rejects(create(),e=>e.code==='42501');
+ await db.query("select set_config('request.jwt.claim.sub',$1,false)",[owner]);
+ assert.equal((await create()).rows[0].created,true);assert.equal((await create()).rows[0].created,false);
+ let a=(await db.query('select * from applications where id=$1',[id])).rows[0];
+ assert.equal(a.status,'new');assert.equal(a.contractor_id,null);assert.equal(a.sale_unit_price,null);assert.equal(Number(a.requested_volume),12);
+ await assert.rejects(db.query('select rpv_office_sale_price($1,$2,$3,$4)',[id,a.updated_at,460,12]),e=>e.code==='40001');
+ await db.query('select rpv_office_accept_intake($1,$2)',[id,a.updated_at]);
+ a=(await db.query('select * from applications where id=$1',[id])).rows[0];assert.equal(a.status,'assigned');assert.equal(a.contractor_id,null);
+ await db.query('select rpv_office_sale_price($1,$2,$3,$4)',[id,a.updated_at,460,12]);
+ a=(await db.query('select * from applications where id=$1',[id])).rows[0];assert.equal(Number(a.sale_unit_price),460);assert.equal(Number(a.payout_amount),0);
+ await db.exec('reset role');
+ assert.equal((await db.query("select has_function_privilege('anon','rpv_office_create_intake(uuid,uuid,text,date,text,numeric)','execute') ok")).rows[0].ok,false);
+ }finally{await db.close();}
+});

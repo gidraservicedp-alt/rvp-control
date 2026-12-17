@@ -107,7 +107,7 @@ function EditForm({state, initialSite, contractors, onClose, onSaved, onReload}:
           <label className="block text-sm font-semibold text-sky-100">Фактично відкачано, м³<input className={input+' mt-2 text-xl font-bold'} inputMode="decimal" value={volume} placeholder="Наприклад, 12,5" onChange={e => setVolume(e.target.value)}/></label>
           <p className="mt-2 text-xs text-sky-200/70">Зміна обсягу оновить дані акта, історію об’єкта та лічильник РПВ.</p>
         </div>
-        <label className="block text-sm text-sky-200">Виконавець<select className={input+' mt-2'} value={contractor} disabled={paid} onChange={e => setContractor(e.target.value)}>
+        <label className="block text-sm text-sky-200">Виконавець<select className={input+' mt-2'} value={contractor} disabled={paid || a.status==='new'} onChange={e => setContractor(e.target.value)}>
           <option value="" disabled>Не призначено</option>
           {a.contractor_id && !contractors.some(c => c.id === a.contractor_id) && <option value={a.contractor_id}>Поточний виконавець (неактивний)</option>}
           {contractors.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
@@ -118,8 +118,8 @@ function EditForm({state, initialSite, contractors, onClose, onSaved, onReload}:
         </div>
         {(state.has_result || state.work_date) && <label className="block text-sm text-sky-200">Фактична дата виконання<input type="date" className={input+' mt-2'} value={workDate} onChange={e => setWorkDate(e.target.value)}/></label>}
         <div className="grid grid-cols-2 gap-3">
-          <label className="block text-sm text-sky-200">Тариф, грн/м³<input inputMode="decimal" className={input+' mt-2'} value={rate} disabled={paid} onChange={e => setRate(e.target.value)}/></label>
-          <label className="block text-sm text-sky-200">Сума виплати, грн<input inputMode="decimal" className={input+' mt-2'} value={payout} disabled={paid} onChange={e => setPayout(e.target.value)}/></label>
+          <label className="block text-sm text-sky-200">Тариф підрядника, грн/м³<input inputMode="decimal" className={input+' mt-2'} value={rate} disabled={paid || a.status==='new'} onChange={e => setRate(e.target.value)}/></label>
+          <label className="block text-sm text-sky-200">Сума виплати, грн<input inputMode="decimal" className={input+' mt-2'} value={payout} disabled={paid || a.status==='new'} onChange={e => setPayout(e.target.value)}/></label>
         </div>
         <p className="text-xs text-sky-200/70">{paid ? 'Виплату вже зафіксовано. Сума й отримувач платежу зберігаються.' : 'Якщо суму встановлено, вона має пріоритет над розрахунком за тарифом. За суми 0 — обсяг × тариф.'}</p>
         <label className="block text-sm text-sky-200">Коментар менеджера<textarea rows={2} className={input+' mt-2'} maxLength={2000} value={comment} onChange={e => setComment(e.target.value)}/></label>
