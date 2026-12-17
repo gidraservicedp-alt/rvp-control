@@ -1,3 +1,4 @@
+import ApplicationSupplierPicker from './ApplicationSupplierPicker';
 import ApplicationSaleEditor from './ApplicationSaleEditor';
 import WorkVolumeEditor from '@/workspace/WorkVolumeEditor';
 import OrderEditChanges from '@/workspace/OrderEditChanges';
@@ -17,8 +18,8 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
-  Trash2,
   UserRoundCheck,
+  Trash2,
   X,
   XCircle,
 } from 'lucide-react';
@@ -29,15 +30,10 @@ import StatusBadge from '@/components/StatusBadge';
 import { useApp } from '@/context/AppContext';
 import { formatCurrency, formatDateTime, getApplicationStatusColor } from '@/utils/helpers';
 import {
-  assignApplicationContractor,
   fetchWorkHistory,
   updateApplicationStatus,
   type WorkHistoryEntry,
 } from '@/lib/applicationsApi';
-import {
-  fetchContractors,
-  type ContractorListItem,
-} from '@/lib/contractorsApi';
 import {
   fetchApplicationEvents,
   fetchApplicationAttentionState,
@@ -111,8 +107,6 @@ export default function ApplicationActionDrawer({ application, onClose, onChange
   }, []);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [contractors, setContractors] = useState<ContractorListItem[]>([]);
-  const [contractorId, setContractorId] = useState(application.contractorId || '');
   const [events, setEvents] = useState<ApplicationEvent[]>([]);
   const [legacyHistory, setLegacyHistory] = useState<WorkHistoryEntry[]>([]);
   const [files, setFiles] = useState<ApplicationFile[]>([]);
@@ -135,8 +129,7 @@ export default function ApplicationActionDrawer({ application, onClose, onChange
   const loadExtra = async () => {
     setLoading(true);
     try {
-      const [contractorRows, eventRows, historyRows, fileRows, commentRows] = await Promise.all([
-        fetchContractors(),
+      const [eventRows, historyRows, fileRows, commentRows] = await Promise.all([
         fetchApplicationEvents(application.id),
         fetchWorkHistory(application.id).catch(() => [] as WorkHistoryEntry[]),
         fetchApplicationFiles(application.id),
@@ -151,7 +144,6 @@ export default function ApplicationActionDrawer({ application, onClose, onChange
         }),
       ]);
 
-      setContractors(contractorRows);
       setEvents(eventRows);
       setLegacyHistory(historyRows);
       setFiles(fileRows);
@@ -171,7 +163,6 @@ export default function ApplicationActionDrawer({ application, onClose, onChange
   };
 
   useEffect(() => {
-    setContractorId(application.contractorId || '');
     setDeadlineValue(toLocalInputValue(application.deadline));
     void loadExtra();
   }, [application.id]);
@@ -192,18 +183,6 @@ export default function ApplicationActionDrawer({ application, onClose, onChange
     } finally {
       setBusy(null);
     }
-  };
-
-  const handleAssign = () => {
-    if (!contractorId) {
-      showToast('Оберіть підрядника', 'error');
-      return;
-    }
-    void runAction(
-      'assign',
-      () => assignApplicationContractor(application.id, contractorId),
-      application.contractorId ? 'Підрядника перепризначено' : 'Підрядника призначено',
-    );
   };
 
   const handleStart = () => {
@@ -422,30 +401,7 @@ export default function ApplicationActionDrawer({ application, onClose, onChange
                 </div>
               </section>
 
-              {application.status !== 'Нова' && !isFinished && <section className="rounded-2xl border border-white/[0.07] bg-white/[0.025] p-4">
-                <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
-                  <UserRoundCheck size={16} className="text-blue-400" /> Підрядник
-                </h3>
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <select
-                    value={contractorId}
-                    onChange={(event) => setContractorId(event.target.value)}
-                    className="min-h-11 flex-1 rounded-xl border border-white/10 bg-[#0b1018] px-3 text-sm text-slate-200 outline-none focus:border-blue-500/50"
-                  >
-                    <option value="">Не призначено</option>
-                    {contractors.filter((item) => item.status === 'active').map((item) => (
-                      <option key={item.id} value={item.id}>{item.name}{item.phone ? ` • ${item.phone}` : ''}</option>
-                    ))}
-                  </select>
-                  <button
-                    onClick={handleAssign}
-                    disabled={!contractorId || busy !== null || contractorId === application.contractorId}
-                    className="min-h-11 rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white disabled:opacity-40"
-                  >
-                    {busy === 'assign' ? 'Збереження…' : application.contractorId ? 'Перепризначити' : 'Призначити'}
-                  </button>
-                </div>
-              </section>}
+              {application.status !== 'Нова' && !isFinished && <ApplicationSupplierPicker application={application} onSaved={refreshAll} disabled={busy !== null}/>}
 
               <section className="rounded-2xl border border-white/[0.07] bg-white/[0.025] p-4">
                 <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">

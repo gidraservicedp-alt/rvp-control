@@ -1,3 +1,4 @@
+import {fetchAssignedArchives} from './supplierAssignmentApi';
 import { supabase } from '@/lib/supabase';
 import type { Application } from '@/types';
 import { normalizeStatus, normalizePayoutStatus } from '@/utils/helpers';
@@ -126,6 +127,16 @@ function mapRowToApplication(row: ApplicationRow): Application {
   };
 }
 
+async function attachArchiveContacts(apps: Application[]): Promise<Application[]> {
+  const pending=apps.filter(a=>!a.contractorId && a.status==='Прийнята' && a.contractorStage==='offered').map(a=>a.id);
+  const contacts=new Map<string,Awaited<ReturnType<typeof fetchAssignedArchives>>[number]>();
+  for(let offset=0;offset<pending.length;offset+=500) {
+    try { for(const contact of await fetchAssignedArchives(pending.slice(offset,offset+500))) contacts.set(contact.application_id,contact); }
+    catch { /* Archive lookup must not block the applications list. */ }
+  }
+  return apps.map(app=>{const c=contacts.get(app.id);return c?{...app,archiveContractorId:c.card_id,contractorName:c.title+' · KeyCRM',contractorPhone:c.phone,phone:c.phone}:app;});
+}
+
 export async function fetchApplications(siteId?: string): Promise<Application[]> {
   const rows: ApplicationRow[] = [];
   for (let offset = 0; ; offset += 500) {
@@ -138,13 +149,13 @@ export async function fetchApplications(siteId?: string): Promise<Application[]>
     rows.push(...(data ?? []) as unknown as ApplicationRow[]);
     if (!data || data.length < 500) break;
   }
-  return rows.map(mapRowToApplication);
+  return attachArchiveContacts(rows.map(mapRowToApplication));
 }
 
 export async function fetchApplication(id: string): Promise<Application> {
   const { data, error } = await supabase.from('applications').select(APPLICATION_SELECT).eq('id', id).single();
   if (error || !data) throw new Error('Заявка недоступна. Оновіть список і перевірте доступ.');
-  return mapRowToApplication(data as unknown as ApplicationRow);
+  return (await attachArchiveContacts([mapRowToApplication(data as unknown as ApplicationRow)]))[0];
 }
 
 export interface NewApplicationInput {

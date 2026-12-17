@@ -121,3 +121,38 @@ test('intake role checks, no contractor or pricing on new, accept then price',as
  assert.equal((await db.query("select has_function_privilege('anon','rpv_office_create_intake(uuid,uuid,text,date,text,numeric)','execute') ok")).rows[0].ok,false);
  }finally{await db.close();}
 });
+
+test('assign registered and archived suppliers only after acceptance; reassign atomically',async()=>{
+ const db=await serviceDatabase();
+ const owner=uid(1),viewer=uid(2),job=uid(3),newJob=uid(4),worker=uid(5),card=uid(6),linked=uid(7),worker2=uid(8);
+ try{
+ await db.exec(`create schema rpv_intake_private;grant usage on schema rpv_intake_private to authenticated;
+ create table rpv_supplier_archive_cards(id uuid primary key,phone text,card_title text);
+ create table rpv_supplier_profile_labels(phone text primary key,display_name text);
+ create table rpv_supplier_self_archive(card_id uuid,contractor_id uuid,phone text);
+ create table rpv_offline_assignments(application_id uuid primary key,card_id uuid);
+ insert into admin_users values('${owner}','owner',true),('${viewer}','viewer',true);
+ insert into applications(id,status,contractor_stage,payout_amount) values('${job}','assigned','unassigned',2500),('${newJob}','new','unassigned',0);
+ insert into contractors values('${worker}',100,'active','+380111111111'),('${worker2}',101,'active','+380222222222');
+ insert into rpv_supplier_archive_cards values('${card}','+380333333333','Archive A'),('${linked}','+380222222222','Archive linked');
+ insert into rpv_supplier_self_archive values('${linked}','${worker2}','+380222222222');
+ insert into rpv_supplier_profile_labels values('+380333333333','Display A');`);
+ await db.exec(await fs.readFile(new URL('../supabase/migrations/20261217124859_rpv_assign_supplier_from_card.sql',import.meta.url),'utf8'));
+ const get=async id=>(await db.query('select * from applications where id=$1',[id])).rows[0];
+ const call=async(id,supplier,source)=>(await db.query('select rpv_office_assign_supplier($1,$2,$3,$4) result',[id,(await get(id)).updated_at,supplier,source])).rows[0].result;
+ await db.query("select set_config('request.jwt.claim.sub',$1,false)",[viewer]);await db.exec('set role authenticated');
+ await assert.rejects(call(job,card,'archive'),e=>e.code==='42501');
+ await db.query("select set_config('request.jwt.claim.sub',$1,false)",[owner]);
+ await assert.rejects(call(newJob,worker,'base'),e=>e.code==='PT409');
+ let res=await call(job,card,'archive');assert.equal(res.registered,false);
+ let a=await get(job);assert.equal(a.contractor_id,null);assert.equal(a.contractor_stage,'offered');assert.equal(Number(a.payout_amount),2500);
+ let rows=(await db.query('select * from rpv_office_assigned_archives($1)',[[job]])).rows;assert.equal(rows[0].title,'Display A');
+ res=await call(job,worker,'base');assert.equal(res.registered,true);assert.equal((await get(job)).contractor_id,worker);
+ rows=(await db.query('select * from rpv_office_assigned_archives($1)',[[job]])).rows;assert.equal(rows.length,0);
+ res=await call(job,linked,'archive');assert.equal(res.registered,true);assert.equal((await get(job)).contractor_id,worker2);
+ await db.exec('reset role');
+ assert.equal((await db.query('select card_id from rpv_offline_assignments where application_id=$1',[job])).rows[0].card_id,linked);
+ await db.exec("update applications set arrived_at=now() where id='"+job+"'");
+ await db.exec('set role authenticated');await assert.rejects(call(job,card,'archive'),e=>e.code==='PT409');
+ }finally{await db.close();}
+});
