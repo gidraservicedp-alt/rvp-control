@@ -589,14 +589,6 @@ export default function Applications({
               <CheckCircle2 size={16} />
               <span className="hidden sm:inline">{selectAllLabel}</span>
             </button>}
-
-            <button
-              onClick={() => setShowNewModal(true)}
-              className="flex items-center gap-2 bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors"
-            >
-              <Plus size={16} />
-              Нова заявка
-            </button>
           </div>
         }
       >
@@ -797,6 +789,7 @@ export default function Applications({
           <button type="button" aria-label="Закрити результат операції" onClick={() => setDeleteNotice('')}><X size={16} /></button>
         </div>}
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
           <div role="group" aria-label="Вигляд заявок" className="inline-flex rounded-xl border border-white/10 bg-[#141720] p-1">
             {([{ mode: 'board', label: 'Воронка', Icon: Columns3 }, { mode: 'list', label: 'Список', Icon: List }] as const).map(({ mode, label, Icon }) => (
               <button key={mode} type="button" aria-pressed={viewMode === mode} onClick={() => setViewMode(mode)}
@@ -804,6 +797,15 @@ export default function Applications({
                 <Icon size={16} />{label}
               </button>
             ))}
+          </div>
+            <button
+              type="button"
+              onClick={() => setShowNewModal(true)}
+              className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-blue-600 px-3 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-500"
+            >
+              <Plus size={16} />
+              Нова заявка
+            </button>
           </div>
           {viewMode === 'board' && <span className="text-xs text-slate-400">Вартість продажу за заявками з урахуванням фільтрів</span>}
         </div>
