@@ -1,14 +1,11 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Loader2, Clipboard, Sparkles, Search } from 'lucide-react';
+import { X, Loader2, Clipboard, Sparkles } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { insertApplication } from '@/lib/applicationsApi';
-import { fetchActiveContractors, type ContractorListItem } from '@/lib/contractorsApi';
-import { supabase } from '@/lib/supabase';
 import type { Site } from '@/portal/api';
 import ExistingSitePicker from './ExistingSitePicker';
 
-type SupplierHit = {card_id:string; title:string; phone:string; reason:string};
 
 interface Props {
   onClose: () => void;
@@ -18,19 +15,17 @@ interface Props {
 interface FormState {
   siteId: string;
   description: string;
-  contractorId: string;
+  requestedVolume: string;
   deadline: string;
   managerComment: string;
-  payoutAmount: string;
 }
 
 const empty: FormState = {
   siteId: '',
   description: '',
-  contractorId: '',
+  requestedVolume: '',
   deadline: '',
   managerComment: '',
-  payoutAmount: '',
 };
 
 function Field({
@@ -81,7 +76,6 @@ function parseOrderCard(text: string): Partial<FormState> {
 
 export default function NewApplicationModal({ onClose, onCreated }: Props) {
   const { showToast } = useApp();
-  const [contractors, setContractors] = useState<ContractorListItem[]>([]);
   const [form, setForm] = useState<FormState>(empty);
   const [errors, setErrors] = useState<Partial<Record<keyof FormState, string>>>({});
   const [submitting, setSubmitting] = useState(false);
@@ -90,36 +84,6 @@ export default function NewApplicationModal({ onClose, onCreated }: Props) {
   const request = useRef(crypto.randomUUID()), pending = useRef(false);
   const [orderCardText, setOrderCardText] = useState('');
   const [showOrderCard, setShowOrderCard] = useState(false);
-  const [contractorSearch, setContractorSearch] = useState('');
-  const [hits,setHits] = useState<SupplierHit[]>([]);
-  const [searchStatus,setSearchStatus] = useState('');
-  const [archiveChoice,setArchiveChoice] = useState<SupplierHit|null>(null);
-  useEffect(()=>{
-    let current=true;
-    setHits([]);setSearchStatus('');
-    const term=contractorSearch.trim();
-    const numeric=/^[+0-9() .-]+$/.test(term);
-    if (archiveChoice || term.length<3 || (numeric && term.replace(/\D/g,'').length<4)) return;
-    setSearchStatus('Шукаємо…');
-    const timer=window.setTimeout(async ()=>{
-      try {
-        const {data,error}=await supabase.rpc('rpv_find_office_suppliers',{term});
-        if (!current) return;
-        if (error) throw error;
-        const found=(data||[]) as SupplierHit[];
-        if (found[0]?.reason==='limit') {setSearchStatus('Денний ліміт пошуку в архіві вичерпано.');return;}
-        setHits(found);
-        setSearchStatus(found.length ? '' : 'В архіві збігів немає.');
-      } catch {if(current)setSearchStatus('Не вдалося завантажити архів.');}
-    },650);
-    return ()=>{current=false;window.clearTimeout(timer);};
-  },[contractorSearch,archiveChoice]);
-
-
-  useEffect(() => {
-    fetchActiveContractors().then(setContractors).catch(() => setContractors([]));
-  }, []);
-
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !pending.current) onClose(); };
     document.addEventListener('keydown', onKey);
@@ -151,25 +115,11 @@ export default function NewApplicationModal({ onClose, onCreated }: Props) {
     setOrderCardText('');
   };
 
-  const filteredContractors = useMemo(() => {
-    if (!contractorSearch.trim()) return contractors;
-    const q = contractorSearch.toLowerCase().trim();
-    const digits = q.replace(/\D/g, '');
-    return contractors.filter(c => {
-      const name = c.name.toLowerCase();
-      const username = (c.username ?? '').toLowerCase();
-      const phoneDigits = (c.phone ?? '').replace(/\D/g, '');
-      const phoneMatch = digits.length > 0 && phoneDigits.includes(digits);
-      return (c.regionName||'').toLowerCase().includes(q) || name.includes(q) || username.includes(q) || phoneMatch;
-    });
-  }, [contractors, contractorSearch]);
-
   const validate = (): boolean => {
     const e: Partial<Record<keyof FormState, string>> = {};
     if (!selectedSite || selectedSite.id !== form.siteId) e.siteId = 'Оберіть мережу та АЗК зі списку';
     if (!form.description.trim()) e.description = 'Опишіть роботу';
-    if (!form.contractorId) e.contractorId = 'Оберіть підрядника';
-    if (!form.deadline) e.deadline = 'Оберіть дедлайн';
+    if (form.requestedVolume && (!/^\d+(?:[.,]\d{1,3})?$/.test(form.requestedVolume) || Number(form.requestedVolume.replace(',','.')) <= 0 || Number(form.requestedVolume.replace(',','.')) >= 1000000)) e.requestedVolume = 'Вкажіть коректний обсяг';
     setErrors(e);
     return Object.keys(e).length === 0;
   };
@@ -180,15 +130,13 @@ export default function NewApplicationModal({ onClose, onCreated }: Props) {
     setSubmitting(true);
     setSubmitError('');
     try {
-      const payout = parseInt(form.payoutAmount.replace(/\D/g, ''), 10) || 0;
       const result = await insertApplication({
         requestId: request.current,
         customerSiteId: form.siteId,
         description: form.description.trim(),
         deadlineAt: form.deadline,
         managerComment: form.managerComment.trim(),
-        contractorId: form.contractorId,
-        payoutAmount: payout,
+        requestedVolume: form.requestedVolume ? Number(form.requestedVolume.replace(',','.')) : undefined,
       });
       showToast(`Заявку ${result.application_number} збережено в історії об’єкта`, 'success');
       if (result.notificationSent === false) showToast('Заявку збережено. Сповіщення в Telegram не доставлено — зв’яжіться з виконавцем.', 'error');
@@ -260,45 +208,17 @@ export default function NewApplicationModal({ onClose, onCreated }: Props) {
           </Field>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Field label="Підрядник" required error={errors.contractorId}>
-              <div className="relative">
-                <Search size={14} className="absolute left-3 top-3 text-slate-500" />
-                <input
-                  value={contractorSearch}
-                  maxLength={64}
-                  onChange={e => {setContractorSearch(e.target.value);setArchiveChoice(null);setHits([]);set('contractorId','');}}
-                  placeholder="Ім’я, прізвисько, район або 4 цифри номера"
-                  className={`${inputCls} pl-9 mb-2`}
-                />
-                {searchStatus && <p role="status">{searchStatus}</p>}
-                {hits.map(hit=><button type="button" key={hit.card_id} className="block w-full p-2 text-left" onClick={()=>{
-                  setArchiveChoice(hit);set('contractorId',hit.card_id);setHits([]);
-                }}>{hit.title} · {hit.phone}<small className="block">{hit.reason}</small></button>)}
-                {archiveChoice && <p>Обрано з KeyCRM · {archiveChoice.title} · <a href={'tel:'+archiveChoice.phone}>Зв’язатися телефоном</a></p>}
-                <select aria-label="Підрядник" value={form.contractorId} onChange={e => {setArchiveChoice(null);set('contractorId', e.target.value);}} className={inputCls}>
-                  <option value="">Оберіть підрядника</option>
-                  {archiveChoice && <option value={archiveChoice.card_id}>{archiveChoice.title} · KeyCRM</option>}
-                  {filteredContractors.map(c => (
-                    <option key={c.id} value={c.id}>{c.name} — {c.phone ?? '—'} — {c.regionName ?? '—'}</option>
-                  ))}
-                </select>
-              </div>
+            <Field label="Потреба, м³" error={errors.requestedVolume}>
+              <input aria-label="Потреба, м³" inputMode="decimal" value={form.requestedVolume} onChange={e => set('requestedVolume',e.target.value)} placeholder="Якщо відомо" className={inputCls} />
             </Field>
-            <Field label="Дедлайн" required error={errors.deadline}>
-              <input aria-label="Дедлайн" type="date" min="2000-01-01" max="2100-12-31" value={form.deadline} onChange={e => set('deadline', e.target.value)} className={inputCls} />
+            <Field label="Бажана дата" error={errors.deadline}>
+              <input aria-label="Бажана дата" type="date" min="2000-01-01" max="2100-12-31" value={form.deadline} onChange={e => set('deadline',e.target.value)} className={inputCls} />
             </Field>
           </div>
-
           <Field label="Коментар менеджера">
             <textarea aria-label="Коментар менеджера" maxLength={2000} value={form.managerComment} onChange={e => set('managerComment', e.target.value)} placeholder="Додаткові примітки..." rows={2} className={`${inputCls} resize-none`} />
           </Field>
 
-          <Field label="Сума виплати">
-            <div className="relative">
-              <input aria-label="Сума виплати" inputMode="numeric" maxLength={8} value={form.payoutAmount} onChange={e => set('payoutAmount', e.target.value.replace(/[^\d]/g, ''))} placeholder="0" className={`${inputCls} pr-10`} />
-              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 text-sm">₴</span>
-            </div>
-          </Field>
         </fieldset>
         {submitError && <p role="alert" className="px-6 pb-4 text-sm text-red-300">{submitError}</p>}
 

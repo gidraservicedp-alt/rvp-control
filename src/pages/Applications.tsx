@@ -1,5 +1,5 @@
 import { formatWorkVolume } from '@/workspace/workVolume';
-import { buildApplicationFunnel, cardAmount } from '@/workspace/applicationFunnel';
+import { buildApplicationFunnel, cardAmount, saleVolume } from '@/workspace/applicationFunnel';
 import {
   useState,
   useMemo,
@@ -805,7 +805,7 @@ export default function Applications({
               </button>
             ))}
           </div>
-          {viewMode === 'board' && <span className="text-xs text-slate-400">Суми виплат за заявками з урахуванням фільтрів</span>}
+          {viewMode === 'board' && <span className="text-xs text-slate-400">Вартість продажу за заявками з урахуванням фільтрів</span>}
         </div>
 
         {viewMode === 'board' && (
@@ -831,9 +831,9 @@ export default function Applications({
                         <h2 className="text-sm font-semibold text-slate-100">{status}</h2>
                         <span className="rounded-lg bg-white/10 px-2 py-1 text-xs font-semibold tabular-nums text-slate-300" aria-label={`${cards.length} заявок`}>{cards.length}</span>
                       </div>
-                      <p className="mt-2 text-xl font-bold tabular-nums text-white">{formatCurrency(total)}</p>
-                      <p className="mt-1 text-[11px] text-slate-400">Загальна сума виплат</p>
-                      {unspecified > 0 && <p className="mt-1 text-[11px] text-amber-300/90">Без суми: {unspecified}</p>}
+                      <p className="mt-2 text-xl font-bold tabular-nums text-white">{status === 'Нова' || (cards.length > 0 && unspecified === cards.length) ? '—' : formatCurrency(total)}</p>
+                      <p className="mt-1 text-[11px] text-slate-400">{status === 'Нова' ? 'Тариф після прийняття' : 'Загальна вартість продажу'}</p>
+                      {status !== 'Нова' && unspecified > 0 && <p className="mt-1 text-[11px] text-amber-300/90">Без вартості: {unspecified}</p>}
                     </header>
                     <div className="min-h-[130px] space-y-2 p-2">
                       {cards.length === 0 && <p className="rounded-xl border border-dashed border-white/10 px-3 py-8 text-center text-xs text-slate-500">Немає заявок</p>}
@@ -856,10 +856,10 @@ export default function Applications({
                                 <p className="mt-1 text-[11px] text-slate-400">{formatDate(app.date)}</p>
                               </div>
                               <p className="mt-2 break-words text-sm font-semibold leading-5 text-white">{app.customer || 'Без замовника'}</p>
-                              <p className="mt-1 text-sm font-semibold text-sky-300">{formatWorkVolume(app.actualVolume)}</p>
+                              <p className="mt-1 text-sm font-semibold text-sky-300">{formatWorkVolume(saleVolume(app))}{!app.actualVolume && app.requestedVolume ? ' · план' : ''}</p>
                               <div className="mt-2 space-y-1.5 text-xs leading-4 text-slate-400">
                                 <p className="flex items-start gap-1.5"><MapPin size={13} className="mt-0.5 shrink-0 text-slate-500" /><span className="line-clamp-2 break-words">{app.address || 'Адреса не вказана'}</span></p>
-                                <p className="flex items-start gap-1.5"><User size={13} className="mt-0.5 shrink-0 text-slate-500" /><span className="break-words">{app.contractorName && app.contractorName !== '—' ? app.contractorName : 'Виконавця не призначено'}</span></p>
+                                {app.status !== 'Нова' && <p className="flex items-start gap-1.5"><User size={13} className="mt-0.5 shrink-0 text-slate-500" /><span className="break-words">{app.contractorName && app.contractorName !== '—' ? app.contractorName : 'Виконавця не призначено'}</span></p>}
                               </div>
                               {(overdue || app.hasProblem || app.awaitingAct) && <div className="mt-2 flex flex-wrap gap-1">
                                 {overdue && <span className="rounded bg-rose-500/15 px-1.5 py-1 text-[10px] font-medium text-rose-300">{overdueDurationText(app.deadline)}</span>}
@@ -867,8 +867,9 @@ export default function Applications({
                                 {app.awaitingAct && <span className="rounded bg-amber-500/15 px-1.5 py-1 text-[10px] text-amber-300">Очікує акт</span>}
                               </div>}
                               <div className="mt-3 border-t border-white/10 pt-2">
-                                <p className="text-[10px] text-slate-400">Сума виплати</p>
-                                <p className={`mt-0.5 text-sm font-bold tabular-nums ${amount > 0 ? 'text-white' : 'text-slate-400'}`}>{amount > 0 ? formatCurrency(amount) : 'Не вказано'}</p>
+                                <p className="text-[10px] text-slate-400">Вартість продажу</p>
+                                <p className={`mt-0.5 text-sm font-bold tabular-nums ${amount !== null ? 'text-emerald-300' : 'text-slate-400'}`}>{app.status === 'Нова' ? 'Після прийняття' : amount !== null ? formatCurrency(amount) : 'Не вказано'}</p>
+                                {app.status !== 'Нова' && !!app.saleUnitPrice && <p className="mt-1 text-[11px] text-slate-400">{formatCurrency(app.saleUnitPrice)}/м³</p>}
                               </div>
                               {deleteReasons.has(app.id) && <p role="alert" className="mt-2 text-xs text-amber-300">{deleteReasons.get(app.id)}</p>}
                             </button>
@@ -1058,7 +1059,7 @@ export default function Applications({
                       className="flex min-h-12 items-center justify-center gap-1.5 rounded-xl border border-violet-500/15 bg-violet-500/[0.07] px-2 text-xs font-medium text-violet-400 active:bg-violet-500/[0.13]"
                     >
                       <User size={15} />
-                      Призначити
+                      {app.status === 'Нова' ? 'Прийняти' : 'Призначити'}
                     </button>
                   </div>
                 </div>
@@ -1296,7 +1297,7 @@ export default function Applications({
         </div>, document.body
       )}
 
-      {selected && <ApplicationActionDrawer application={selected} onClose={() => setSelected(null)} onChanged={loadApplications} />}
+      {selected && <ApplicationActionDrawer application={selected} onClose={() => setSelected(null)} onChanged={async () => { const updated=await readList(); const row=updated?.find(a=>a.id===selected.id); if(row)setSelected(row); }} />}
 
       {showNewModal && (
         <NewApplicationModal

@@ -39,6 +39,8 @@ export interface Application {
   description: string;
   managerComment: string;
   actualVolume: number;
+  requestedVolume?: number;
+  saleUnitPrice?: number;
   unitPrice: number;
   payoutAmount: number;
   payoutStatus: PayoutStatus;

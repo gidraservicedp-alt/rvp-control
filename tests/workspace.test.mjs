@@ -158,19 +158,20 @@ test('statistics tab survives deep links and browser route round trips; unsuppor
   }
 });
 
-test("Application funnel includes all stages and totals the exact card values", async () => {
-  const { buildApplicationFunnel } = await import("../src/workspace/applicationFunnel.ts");
+test("Application funnel totals sales only after intake acceptance", async () => {
+  const {buildApplicationFunnel,cardAmount} = await import("../src/workspace/applicationFunnel.ts");
   const rows = [
-    { id: "a", status: "Нова", amount: 100.10 },
-    { id: "b", status: "Нова", amount: 200.20 },
-    { id: "c", status: "В роботі", amount: 0 },
-    { id: "d", status: "Виконана", amount: 4500 },
-    { id: "e", status: "Скасована", amount: 25 },
+    {id:'a',status:'Нова',actualVolume:10,saleUnitPrice:400,payoutAmount:2000},
+    {id:'b',status:'Прийнята',requestedVolume:12,actualVolume:0,saleUnitPrice:500,payoutAmount:3000},
+    {id:'c',status:'В роботі',requestedVolume:10,actualVolume:8,saleUnitPrice:450,payoutAmount:2000},
+    {id:'d',status:'Виконана',actualVolume:20,saleUnitPrice:502,payoutAmount:4000},
+    {id:'e',status:'Виконана',requestedVolume:20,actualVolume:0,saleUnitPrice:502,payoutAmount:4000},
+    {id:'f',status:'Виконана',actualVolume:15,payoutAmount:3000},
   ];
-  const stages = buildApplicationFunnel(rows);
-  assert.deepEqual(stages.map(s => s.status), ["Нова", "Прийнята", "В роботі", "Виконана", "Скасована"]);
-  assert.deepEqual(stages.map(s => s.total), [300.30, 0, 0, 4500, 25]);
-  assert.deepEqual(stages.map(s => s.cards.length), [2, 0, 1, 1, 1]);
-  assert.deepEqual(stages.map(s => s.unspecified), [0, 0, 1, 0, 0]);
-  assert.equal(buildApplicationFunnel(rows.slice(1))[0].total, 200.20);
+  const stages=buildApplicationFunnel(rows);
+  assert.deepEqual(stages.map(s=>s.total),[0,6000,3600,10040,0]);
+  assert.deepEqual(stages.map(s=>s.unspecified),[1,0,0,2,0]);
+  assert.equal(cardAmount(rows[0]),null);
+  assert.equal(cardAmount(rows[5]),null);
+  assert.equal(cardAmount({status:'Прийнята',actualVolume:0,requestedVolume:3.5,saleUnitPrice:100.21}),350.74);
 });

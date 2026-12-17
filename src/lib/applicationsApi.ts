@@ -23,6 +23,8 @@ interface ApplicationRow {
   scheduled_at: string | null;
   manager_comment: string | null;
   actual_volume: number | null;
+  requested_volume: number | null;
+  sale_unit_price: number | null;
   unit_price: number;
   payout_amount: number;
   payout_status: string;
@@ -52,7 +54,7 @@ const APPLICATION_SELECT = `
   deadline_at,
   scheduled_at,
   manager_comment,
-  actual_volume,
+  actual_volume, requested_volume, sale_unit_price,
   unit_price,
   payout_amount,
   payout_status,
@@ -106,6 +108,8 @@ function mapRowToApplication(row: ApplicationRow): Application {
     description: row.description ?? '',
     managerComment: row.manager_comment ?? '',
     actualVolume: Number(row.actual_volume ?? 0),
+    requestedVolume: row.requested_volume === null ? undefined : Number(row.requested_volume),
+    saleUnitPrice: row.sale_unit_price === null ? undefined : Number(row.sale_unit_price),
     unitPrice: Number(row.unit_price ?? 0),
     payoutAmount,
     payoutStatus: normalizePayoutStatus(row.payout_status),
@@ -149,8 +153,7 @@ export interface NewApplicationInput {
   description: string;
   deadlineAt: string;
   managerComment: string;
-  contractorId: string;
-  payoutAmount?: number;
+  requestedVolume?: number;
 }
 
 export interface LinkedAct {
@@ -260,12 +263,12 @@ async function verifyContractor(contractorId: string) {
 export async function insertApplication(
   input: NewApplicationInput,
 ): Promise<{id: string; application_number: string; notificationSent: boolean | null}> {
-  const { portal } = await import('@/portal/api');
-  return portal('office.create_application', {
-    request: input.requestId, site: input.customerSiteId, work: input.description,
-    date: input.deadlineAt, comment: input.managerComment,
-    contractor: input.contractorId, payout: input.payoutAmount ?? 0,
+  const {data,error} = await supabase.rpc('rpv_office_create_intake', {
+    p_request: input.requestId, p_site: input.customerSiteId, p_work: input.description,
+    p_date: input.deadlineAt || null, p_comment: input.managerComment, p_volume: input.requestedVolume ?? null,
   });
+  if (error || !data?.[0]?.id) throw new Error(error?.message || 'Не вдалося створити заявку');
+  return {...data[0], notificationSent: null};
 }
 
 export async function assignApplicationContractor(
@@ -282,8 +285,9 @@ export async function assignApplicationContractor(
 
   await verifyContractor(contractorId);
 
-  const row=await supabase.from('applications').select('updated_at').eq('id',applicationId).single();
+  const row=await supabase.from('applications').select('updated_at,status').eq('id',applicationId).single();
   if(row.error) throw new Error('Заявку не знайдено. Оновіть список.');
+  if(row.data.status==='new') throw new Error('Спочатку прийміть заявку.');
   const {portal}=await import('@/portal/api');
   const result=await portal<{notificationSent:boolean}>('office.assign',{application:applicationId,contractor:contractorId,version:row.data.updated_at});
   if(!result.notificationSent) throw new Error('Підрядника призначено, але повідомлення не доставлено. Зв’яжіться з ним та оновіть заявку.');
@@ -420,4 +424,18 @@ export async function updateApplicationStatus(
     telegramUpdated: data?.telegram_updated === true,
     warning: data?.warning || undefined,
   };
+}
+
+export async function saveApplicationSalePrice(id: string, rate: number, volume: number | null) {
+  const version = await supabase.from('applications').select('updated_at').eq('id',id).single();
+  if (version.error) throw new Error(version.error.message);
+  const {error} = await supabase.rpc('rpv_office_sale_price',{p_application:id,p_version:version.data.updated_at,p_rate:rate,p_volume:volume});
+  if (error) throw new Error(error.message);
+}
+
+export async function acceptApplicationIntake(id: string) {
+  const version = await supabase.from('applications').select('updated_at').eq('id',id).single();
+  if (version.error) throw new Error(version.error.message);
+  const {error} = await supabase.rpc('rpv_office_accept_intake',{p_application:id,p_version:version.data.updated_at});
+  if (error) throw new Error(error.message);
 }
