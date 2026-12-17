@@ -30,6 +30,7 @@ export interface Application {
   customer: string;
   address: string;
   contractorId: string;
+  archiveContractorId?: string;
   contractorName: string;
   contractorPhone: string;
   phone: string;
