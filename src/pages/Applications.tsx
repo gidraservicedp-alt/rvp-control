@@ -1,4 +1,5 @@
 import { formatWorkVolume } from '@/workspace/workVolume';
+import { buildApplicationFunnel, cardAmount } from '@/workspace/applicationFunnel';
 import {
   useState,
   useMemo,
@@ -30,6 +31,8 @@ import {
   ExternalLink,
   History,
   Trash2,
+  Columns3,
+  List,
 } from 'lucide-react';
 
 import StatusBadge from '@/components/StatusBadge';
@@ -164,6 +167,7 @@ export default function Applications({
   onDashboardFilterChange,
 }: ApplicationsProps) {
   const { showToast } = useApp();
+  const [viewMode, setViewMode] = useState<'board' | 'list'>('board');
 
   const [applications, setApplications] =
     useState<Application[]>([]);
@@ -792,6 +796,94 @@ export default function Applications({
           <span>{deleteNotice}</span>
           <button type="button" aria-label="Закрити результат операції" onClick={() => setDeleteNotice('')}><X size={16} /></button>
         </div>}
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div role="group" aria-label="Вигляд заявок" className="inline-flex rounded-xl border border-white/10 bg-[#141720] p-1">
+            {([{ mode: 'board', label: 'Воронка', Icon: Columns3 }, { mode: 'list', label: 'Список', Icon: List }] as const).map(({ mode, label, Icon }) => (
+              <button key={mode} type="button" aria-pressed={viewMode === mode} onClick={() => setViewMode(mode)}
+                className={`flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${viewMode === mode ? 'bg-blue-600/20 text-blue-300' : 'text-slate-400 hover:text-white'}`}>
+                <Icon size={16} />{label}
+              </button>
+            ))}
+          </div>
+          {viewMode === 'board' && <span className="text-xs text-slate-400">Суми виплат за заявками з урахуванням фільтрів</span>}
+        </div>
+
+        {viewMode === 'board' && (
+          loading ? (
+            <div className="flex items-center justify-center gap-2 rounded-2xl border border-white/5 bg-[#141720] p-10 text-sm text-slate-400">
+              <Loader2 size={18} className="animate-spin" /> Завантаження заявок…
+            </div>
+          ) : error ? (
+            <div role="alert" className="flex flex-col items-center gap-3 rounded-2xl border border-red-500/20 bg-[#141720] p-8 text-sm text-red-300">
+              <AlertCircle size={24} />{error}
+              <button type="button" onClick={loadApplications} className="flex items-center gap-2 rounded-lg bg-white/5 px-4 py-2 text-slate-200">
+                <RefreshCw size={15} /> Спробувати знову
+              </button>
+            </div>
+          ) : (
+            <div className="min-w-0 max-w-full overflow-x-auto pb-5" role="region" aria-label="Воронка заявок" tabIndex={0}>
+              <div className="grid min-w-[1150px] grid-cols-5 items-start gap-3">
+                {buildApplicationFunnel(filtered).map(({ status, cards, total, unspecified }) => (
+                  <section key={status} aria-label={status} className="min-w-0 overflow-hidden rounded-2xl border border-white/10 bg-[#0d1725]">
+                    <div className={`h-1 ${MOBILE_STATUS_ACCENT[status]}`} />
+                    <header className="border-b border-white/10 px-3 py-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <h2 className="text-sm font-semibold text-slate-100">{status}</h2>
+                        <span className="rounded-lg bg-white/10 px-2 py-1 text-xs font-semibold tabular-nums text-slate-300" aria-label={`${cards.length} заявок`}>{cards.length}</span>
+                      </div>
+                      <p className="mt-2 text-xl font-bold tabular-nums text-white">{formatCurrency(total)}</p>
+                      <p className="mt-1 text-[11px] text-slate-400">Загальна сума виплат</p>
+                      {unspecified > 0 && <p className="mt-1 text-[11px] text-amber-300/90">Без суми: {unspecified}</p>}
+                    </header>
+                    <div className="min-h-[130px] space-y-2 p-2">
+                      {cards.length === 0 && <p className="rounded-xl border border-dashed border-white/10 px-3 py-8 text-center text-xs text-slate-500">Немає заявок</p>}
+                      {cards.map(app => {
+                        const amount = cardAmount(app);
+                        const isSelected = selectedIds.has(app.id);
+                        const overdue = isApplicationOverdue(app);
+                        return (
+                          <article key={app.id} className={`relative overflow-hidden rounded-xl border bg-[#141f30] shadow-sm transition-colors hover:bg-[#19283a] ${isSelected ? 'border-red-500/50' : overdue ? 'border-rose-500/50' : 'border-white/10'}`}>
+                            {isOwner && <button type="button" disabled={deletingSelected || (!isSelected && selectedCount >= BULK_DELETE_LIMIT)}
+                              aria-pressed={isSelected} aria-label={isSelected ? 'Зняти вибір' : 'Вибрати заявку'}
+                              onClick={() => toggleSelected(app.id)}
+                              className={`absolute right-2 top-2 z-10 flex h-7 w-7 items-center justify-center rounded-md border disabled:opacity-40 ${isSelected ? 'border-red-500/40 bg-red-500/15 text-red-300' : 'border-white/10 bg-[#0d1118] text-slate-400'}`}>
+                              {isSelected ? <CheckCircle2 size={15} /> : <span className="h-3.5 w-3.5 rounded border border-current" />}
+                            </button>}
+                            <button type="button" onClick={() => onOpenApplication ? onOpenApplication(app.id) : setSelected(app)}
+                              className="block w-full min-w-0 p-3 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-400">
+                              <div className={`min-w-0 ${isOwner ? 'pr-7' : ''}`}>
+                                <bdi className="rpv-application-number block break-all font-mono text-[11px] font-semibold text-blue-400">{app.number}</bdi>
+                                <p className="mt-1 text-[11px] text-slate-400">{formatDate(app.date)}</p>
+                              </div>
+                              <p className="mt-2 break-words text-sm font-semibold leading-5 text-white">{app.customer || 'Без замовника'}</p>
+                              <p className="mt-1 text-sm font-semibold text-sky-300">{formatWorkVolume(app.actualVolume)}</p>
+                              <div className="mt-2 space-y-1.5 text-xs leading-4 text-slate-400">
+                                <p className="flex items-start gap-1.5"><MapPin size={13} className="mt-0.5 shrink-0 text-slate-500" /><span className="line-clamp-2 break-words">{app.address || 'Адреса не вказана'}</span></p>
+                                <p className="flex items-start gap-1.5"><User size={13} className="mt-0.5 shrink-0 text-slate-500" /><span className="break-words">{app.contractorName && app.contractorName !== '—' ? app.contractorName : 'Виконавця не призначено'}</span></p>
+                              </div>
+                              {(overdue || app.hasProblem || app.awaitingAct) && <div className="mt-2 flex flex-wrap gap-1">
+                                {overdue && <span className="rounded bg-rose-500/15 px-1.5 py-1 text-[10px] font-medium text-rose-300">{overdueDurationText(app.deadline)}</span>}
+                                {app.hasProblem && <span className="rounded bg-rose-500/15 px-1.5 py-1 text-[10px] text-rose-300">Проблема</span>}
+                                {app.awaitingAct && <span className="rounded bg-amber-500/15 px-1.5 py-1 text-[10px] text-amber-300">Очікує акт</span>}
+                              </div>}
+                              <div className="mt-3 border-t border-white/10 pt-2">
+                                <p className="text-[10px] text-slate-400">Сума виплати</p>
+                                <p className={`mt-0.5 text-sm font-bold tabular-nums ${amount > 0 ? 'text-white' : 'text-slate-400'}`}>{amount > 0 ? formatCurrency(amount) : 'Не вказано'}</p>
+                              </div>
+                              {deleteReasons.has(app.id) && <p role="alert" className="mt-2 text-xs text-amber-300">{deleteReasons.get(app.id)}</p>}
+                            </button>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  </section>
+                ))}
+              </div>
+            </div>
+          )
+        )}
+
+        {viewMode === 'list' && <>
         <div className="md:hidden space-y-3">
           {loading ? (
             <div className="rounded-2xl border border-white/5 bg-[#141720] px-4 py-10">
@@ -1185,6 +1277,7 @@ export default function Applications({
             </table>
           </div>
         </div>
+        </>}
         {isOwner && selectedCount > 0 && <div className="h-20" aria-hidden="true" />}
       </PageHeader>
 

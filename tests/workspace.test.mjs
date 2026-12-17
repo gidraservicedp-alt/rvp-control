@@ -157,3 +157,20 @@ test('statistics tab survives deep links and browser route round trips; unsuppor
     assert.ok(!new URLSearchParams(routeSearch(route)).has('stats'));
   }
 });
+
+test("Application funnel includes all stages and totals the exact card values", async () => {
+  const { buildApplicationFunnel } = await import("../src/workspace/applicationFunnel.ts");
+  const rows = [
+    { id: "a", status: "Нова", amount: 100.10 },
+    { id: "b", status: "Нова", amount: 200.20 },
+    { id: "c", status: "В роботі", amount: 0 },
+    { id: "d", status: "Виконана", amount: 4500 },
+    { id: "e", status: "Скасована", amount: 25 },
+  ];
+  const stages = buildApplicationFunnel(rows);
+  assert.deepEqual(stages.map(s => s.status), ["Нова", "Прийнята", "В роботі", "Виконана", "Скасована"]);
+  assert.deepEqual(stages.map(s => s.total), [300.30, 0, 0, 4500, 25]);
+  assert.deepEqual(stages.map(s => s.cards.length), [2, 0, 1, 1, 1]);
+  assert.deepEqual(stages.map(s => s.unspecified), [0, 0, 1, 0, 0]);
+  assert.equal(buildApplicationFunnel(rows.slice(1))[0].total, 200.20);
+});
