@@ -48,3 +48,6 @@ ALTER TABLE public.rpv_control_contractor_order_links ADD CONSTRAINT rpv_control
 GRANT INSERT,DELETE ON public.rpv_control_contractor_order_links TO authenticated;
 CREATE POLICY owner_link_insert ON public.rpv_control_contractor_order_links FOR INSERT TO authenticated WITH CHECK (EXISTS(SELECT 1 FROM public.admin_users a WHERE a.user_id=(SELECT auth.uid()) AND a.role='owner' AND a.is_active));
 CREATE POLICY owner_link_delete ON public.rpv_control_contractor_order_links FOR DELETE TO authenticated USING (EXISTS(SELECT 1 FROM public.admin_users a WHERE a.user_id=(SELECT auth.uid()) AND a.role='owner' AND a.is_active));
+
+-- Preserve address provenance; the CRM archive is a different source from the live address field.
+ALTER TABLE public.rpv_control_keycrm_orders ADD COLUMN address_source text;
