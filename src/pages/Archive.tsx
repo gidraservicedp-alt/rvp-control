@@ -1,3 +1,4 @@
+import KeyCRMMirror from '@/workspace/KeyCRMMirror';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Archive as ArchiveIcon,
@@ -465,6 +466,7 @@ export default function Archive({
         </button>
       }
     >
+      <KeyCRMMirror initialTab="orders" />
       {/* =============================================
           KPI
       ============================================= */}

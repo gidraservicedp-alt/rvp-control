@@ -1,3 +1,4 @@
+import KeyCRMMirror from '@/workspace/KeyCRMMirror';
 import PhoneDirectory from './PhoneDirectory';
 import SupplierArchive from './SupplierArchive';
 import { useState, useEffect, useCallback } from 'react';
@@ -364,6 +365,7 @@ export default function Contractors({ initialId, onRecordClose, onOpenArchivedOr
           </button>
         }
       >
+        <KeyCRMMirror initialTab="contractors" />
         <PhoneDirectory onOpenArchivedOrder={onOpenArchivedOrder} openWorker={id=>{
           const worker=contractors.find(c=>c.id===id);
           if(worker)setSelected(worker);else showToast('Профіль ще завантажується.','info');
